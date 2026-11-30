@@ -60,7 +60,7 @@ and hand back the result. It works just as well in a script, a scheduled job or 
 MacroPress covers macros that move and compute data. It stops, at the line and with the reason, when a macro:
 
 - sets formatting other than number formats: fonts, colours, borders, column widths (unless told to pass over it);
-- inserts or deletes rows, columns or sheets, or uses `Range.Find`, `SpecialCells`, charts or pivot tables;
+- inserts or deletes rows, columns or sheets, or uses `SpecialCells`, charts or pivot tables;
 - opens or saves other workbooks, reads or writes files, sends mail, or calls Windows through `Declare` or
   `CreateObject`;
 - uses class modules, UserForms or user-defined types;

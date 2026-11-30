@@ -88,6 +88,12 @@ The first public release.
   by column and of values that stand once only; and `LET`, `LAMBDA` (called in the formula, by the name `LET` gives
   it, or kept as a defined name), `ISOMITTED`, `MAP`, `REDUCE`, `SCAN`, `BYROW`, `BYCOL` and `MAKEARRAY`. Saved, they
   keep the prefixes a file Excel saved has, and Excel opening MacroPress's copy works them out to the same values.
+- `Find`, `FindNext`, `FindPrevious` and `Replace` ([roadmap](docs/roadmap.md), 3.1), recorded from Excel first (19
+  more tests in the parity suite): by rows or columns, forward or back, from after `After` round to it; whole or part,
+  wildcards, case; in values (what cells show, passing over hidden rows and columns) or in formulas (the formula bar's
+  text, passing over the rows a filter hides). The settings Excel keeps from one `Find` to the next are kept, and one
+  a run has not set is answered only where it makes no difference. `Replace` re-enters each cell as typed. `Text`
+  shows percentages (`0%`, `0.00%`).
 
 ### Fixed
 

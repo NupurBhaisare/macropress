@@ -304,7 +304,7 @@
      "2": 1004.0,
      "4": 1004.0,
      "5": "[Out]",
-     "6": "[Integer:245]"
+     "6": "[Integer:258]"
     }
    }
   },
@@ -424,6 +424,11 @@
   "T_cut_sheets_range": "a cut that moves part of the range 'CT11'!A1:A2 a formula re",
   "T_ddiff1": "DateDiff interval 'q'",
   "T_ddiff2": "DateDiff interval 'ww'",
+  "T_fd_one3": "Find or Replace given datetime datetime.datetime(2024, 1, 5,",
+  "T_fd_one4": "what the formula bar shows for FD10!A7, in the number format",
+  "T_fd_one5": "the displayed text of FD10!A7: 45296 in the number format yy",
+  "T_fd_one7": "the displayed text of FDN!A1: 12,345.00 may not fit its colu",
+  "T_fd_one8": "writing '1/2' to a cell: Excel turns it into a date or a tim",
   "T_fi_irr": "reading FI!K1: a formula whose value could not be calculated",
   "T_fi_trial1": "reading FI!O1: a formula whose value could not be calculated",
   "T_fi_trial10": "reading FI!O10: a formula whose value could not be calculate",
@@ -464,7 +469,6 @@
   "T_shown": "the displayed text of B5!L6: -123.4567 may not fit its colum",
   "T_strnum": "reading '$5' as a number: whether VBA takes a currency sign ",
   "T_text3": "the displayed text of FX!M2: 46083 in the number format yyyy",
-  "T_text4": "the displayed text of FX!M3: 0.08 in the number format 0%",
   "T_text5": "the displayed text of S!AB3: 45296 in the number format m/d/",
   "T_text6": "the displayed text of S!AB5: 123456789012 in the number form",
   "T_tx_code2": "reading TT!N1: a formula whose value could not be calculated",

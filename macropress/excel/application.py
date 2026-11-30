@@ -13,6 +13,7 @@ from ..values import (
     to_str,
 )
 from .constants import XL_CONSTANTS
+from .finding import FindState
 from .functions import APPLICATION_OWN, WorksheetFunction, evaluate
 from .looks import Window
 from .range import Range
@@ -46,6 +47,7 @@ class Application(VBAObject):
         self.skip_appearance = False  # pass over statements that only change how a sheet looks (looks.py)
         self.passed_over = Counter()  # those passed over, by what they change
         self.window = Window(self)
+        self.find = FindState()  # what Find keeps from one to the next (finding.py)
 
     def note(self, key, detail=None):
         self.ledger.note(key, detail)

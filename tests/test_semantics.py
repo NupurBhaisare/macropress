@@ -970,6 +970,55 @@ class ExcelModel(Runner):
                 self.prints(f'Range("Z1").Formula2 = "{formula}"')
             self.assertEqual(ctx.exception.number, 1004)
 
+    def test_find_and_replace_as_excel_does(self):
+        cells = (
+            'Range("A1").Value = "Total"\nRange("B1").Value = "Sub"\nRange("A2").Value = "total"\nRange("B2").Value = "Total"\n'
+            'Range("C2").Value = "Subtotal"\nRange("A3").Value = "Subtotal"\nRange("A4").Value = 123\n'
+            'Range("B4").Formula = "=A4*2"\nRange("B5").NumberFormat = "0%"\nRange("B5").Value = 0.5\n'
+            'Range("C6").Formula = "="""""\nSet r = Range("A1:C6")\n'
+        )
+        body = cells + (
+            'Set c = r.Find("total", LookIn:=xlValues, LookAt:=xlWhole, SearchOrder:=xlByRows)\nDebug.Print c.Address\n'
+            'Debug.Print r.Find("Subtotal", LookIn:=xlValues, LookAt:=xlWhole, SearchOrder:=xlByColumns).Address, '
+            'r.Find("Subtotal", LookIn:=xlValues, LookAt:=xlWhole, SearchOrder:=xlByRows, '
+            'SearchDirection:=xlPrevious).Address, r.Find("246", LookIn:=xlValues, LookAt:=xlWhole).Address, '
+            'r.Find("50%", LookIn:=xlValues, LookAt:=xlWhole).Address, r.Find("A4", LookIn:=xlFormulas, '
+            "LookAt:=xlPart).Address\n"
+            'Set c = r.Find("total", LookIn:=xlValues, LookAt:=xlPart, SearchOrder:=xlByRows)\nfirst = c.Address\ns = ""\n'
+            'Do\ns = s & c.Address & " "\nSet c = r.FindNext(c)\nLoop While c.Address <> first\nDebug.Print s\n'
+            'Debug.Print r.Find("Subtot").Address, r.Find("zzz") Is Nothing\n'
+            'Debug.Print r.Replace("total", "X", LookAt:=xlPart), Range("A3").Value, Range("C2").Value, Range("A1").Value\n'
+            'Range("A4").Replace "2", "9", LookAt:=xlPart\nRange("B4").Replace "A4", "A2", LookAt:=xlPart\n'
+            'Debug.Print Range("A4").Value + 1, Range("B4").Formula, CStr(Range("B4").Value)\n'
+            'Range("D1").Value = "total total"\nRange("D1").Replace "t*l", "Q", LookAt:=xlPart\nDebug.Print Range("D1").Value\n'
+            'On Error Resume Next\nSet c = r.Find("x", After:=Range("E9"))\nDebug.Print Err.Number'
+        )
+        # the search starts after the top-left cell and comes round to it; xlValues reads what cells show (246, 50%),
+        # xlFormulas the formula bar ("" is the cell that shows nothing); a Find that leaves settings out takes those
+        # the last one set; Replace re-enters each cell as typed, its * the shortest it can, and sets LookIn to formulas
+        expected = [
+            "$A$2",
+            "$A$3 $A$3 $B$4 $B$5 $B$4",
+            "$A$2 $B$2 $C$2 $A$3 $A$1 ",
+            "$C$2 True",
+            "True SubX SubX X",
+            "194 =A2*2 Error 2015",
+            "Q Q",
+            "13",
+        ]
+        self.assertEqual(self.prints(body), expected)
+        # a Find that leaves out a setting no Find of the run has set: answered where every value finds the same
+        # cell, else it turns on what Excel kept from the last Find, maybe at the keyboard
+        self.assertEqual(
+            self.prints(cells + 'Debug.Print r.Find("Sub", LookIn:=xlValues, SearchOrder:=xlByRows).Address'), ["$B$1"]
+        )
+        with self.assertRaisesRegex(VBANotImplemented, "LookAt: what it finds turns on the setting Excel kept"):
+            self.prints(cells + 'Debug.Print r.Find("Subtot", LookIn:=xlValues, SearchOrder:=xlByRows).Address')
+        with self.assertRaisesRegex(VBANotImplemented, "no Find before it"):
+            self.prints(cells + "Set c = r.FindNext()")
+        with self.assertRaisesRegex(VBANotImplemented, "among empty cells"):  # whether an empty cell matches ""
+            self.prints(cells + 'Set c = r.Find("", LookIn:=xlValues, LookAt:=xlWhole, SearchOrder:=xlByRows)')
+
 
 class MovingFormulas(Runner):
     """A formula filled, pasted or sorted into another cell: its relative references move with it, wherever they

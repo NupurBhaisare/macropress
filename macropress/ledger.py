@@ -128,6 +128,12 @@ ASSUMPTIONS = {
         "Column widths, fonts and other formatting are not modelled: AutoFit and the like change no width, though "
         "the rows and columns they show again are shown.",
     ),
+    "FIND-SETTINGS-OPEN": (
+        "limitation",
+        "A Find left out LookIn, which Excel keeps from the last Find (made at the keyboard, perhaps), and was answered "
+        "because looking in formulas and in values finds the same cell; a last Find that looked in comments, which "
+        "are not modelled, was not allowed for.",
+    ),
     "APPEARANCE-SKIPPED": (
         "limitation",
         "Statements that only change how a sheet looks (fonts, fills, borders, alignment, widths and heights, tab "

@@ -114,18 +114,24 @@ def is_currency_format(code):
 
 
 _FIXED = re.compile(r"(#,##)?0(\.0+)?")
+_PERCENT = re.compile(r"0(\.0+)?%")
 
 
 def shown(x, code=None):
     """The text a cell shows for a number, in a column with room for it, or None where that is not modelled. It is
     for the General format, where the number is short enough to stand as it is (Excel rounds one of more than 11
-    characters, and writes a very large or small one with an exponent), and for formats of plain digits: 0, 0.00,
-    #,##0 and #,##0.00, with any number of decimals."""
+    characters, and writes a very large or small one with an exponent), for formats of plain digits: 0, 0.00,
+    #,##0 and #,##0.00, with any number of decimals, and for percentages: 0% and 0.00% (a hundred times the number,
+    with as many decimals, rounded half away from 0)."""
     number = Decimal(repr(fifteen(x)))
     if code in (None, "General", TEXT):
         text = format(number, "f")
         text = text.rstrip("0").rstrip(".") if "." in text else text
         return text if len(text) <= 11 and (x == 0 or abs(x) >= 1e-5) else None
+    percent = _PERCENT.fullmatch(code)
+    if percent is not None:
+        decimals = len(percent.group(1) or ".") - 1
+        return f"{(number * 100).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP):.{decimals}f}%"
     fixed = _FIXED.fullmatch(code)
     if fixed is None:
         return None

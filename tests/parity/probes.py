@@ -95,6 +95,14 @@ Public Function NFJoin(ByVal ws As Object, ByVal col As Long, ByVal n As Long) A
     NFJoin = s
 End Function
 
+Public Function AddrOf(ByVal rng As Object) As String
+    If rng Is Nothing Then
+        AddrOf = "Nothing"
+    Else
+        AddrOf = rng.Address
+    End If
+End Function
+
 Public Function ShowBlock(ByVal rng As Object) As String
     Dim r As Long, c As Long, s As String
     For r = 1 To rng.Rows.Count
@@ -2631,6 +2639,97 @@ NAMES = [("_xlpm.n", "#NAME?", True), ("_xlpm.x", "#NAME?", True),
          ("Fact", "_xlfn.LAMBDA(_xlpm.n,IF(_xlpm.n<=1,1,_xlpm.n*Fact(_xlpm.n-1)))", False),
          ("Twice", "_xlfn.LAMBDA(_xlpm.x,_xlpm.x*2)", False)]
 SHEETS += [("ND", [8] * 4, ND_ROWS)] + [(f"NX{k}", [8] * 22, []) for k in range(1, 23)] + [("NXP", [8] * 4, [])]
+
+# ---------------------------------------------------------------------------------------------------- Find and Replace
+# 3.1: Find, FindNext, FindPrevious and Replace, on sheets of their own (FD rows below) whose formulas each test writes.
+# Every Find here names LookIn, LookAt and SearchOrder, which Excel remembers from the last Find, by a macro or at the
+# keyboard; fd_remember alone leaves them out, after setting them.
+FD_ROWS = [["Total", "Sub", 5], ["total", "Total", "Subtotal"], ["Subtotal", 123, "a*b"], [123, None, "x?y"],
+           [(1234.5, "money"), (0.5, "percent"), True], ["Total ", None, None], [(d("2024-01-05"), "date"), "12a", "total total"]]
+FD_FORMULAS = ['ws.Range("B4").Formula = "=A4*2"', 'ws.Range("B6").Formula = "=NA()"', 'ws.Range("C6").Formula = "="""""']
+
+
+def fd(sheet):
+    return [ws_(sheet), *FD_FORMULAS, 'Set r = ws.Range("A1:C6")']
+
+
+def fnd(what, on="r", lookin="xlValues", lookat="xlWhole", order="xlByRows", direction="xlNext", case="False", after=None):
+    where = f"After:={after}, " if after else ""
+    return (f"{on}.Find(What:={what}, {where}LookIn:={lookin}, LookAt:={lookat}, SearchOrder:={order}, "
+            f"SearchDirection:={direction}, MatchCase:={case})")
+
+
+def found(what, **kw):
+    return f"S: AddrOf({fnd(what, **kw)})"
+
+
+def rep(on, what, replacement, lookat="xlPart", case="False"):
+    return (f"{on}.Replace What:={what}, Replacement:={replacement}, LookAt:={lookat}, SearchOrder:=xlByRows, "
+            f"MatchCase:={case}")
+
+
+T("TFind", "fd_whole", *fd("FD1"), found('"total"'), found('"Total"', case="True"), found('"total"', lookat="xlPart"),
+  found('"Subtotal"'), found('"Subtotal"', order="xlByColumns"), found('"Subtotal"', direction="xlPrevious"),
+  found('"Subtotal"', order="xlByColumns", direction="xlPrevious"), found('"total"', after='ws.Range("B2")'),
+  found('"Sub"', after='ws.Range("B1")'), found('"zzz"'), "E: x = " + fnd('"zzz"') + ".Row", found('"total"', after='ws.Range("C6")'),
+  found('"Total "'))
+T("TFind", "fd_lookin", *fd("FD2"), found('"246"'), found('"246"', lookin="xlFormulas"), found('"A4"', lookin="xlFormulas", lookat="xlPart"),
+  found('"=A4*2"', lookin="xlFormulas"), found('"1234.5"', lookin="xlFormulas"), found('"1234.5"'), found('"1,234.50"'), found('"50%"'),
+  found('"0.5"', lookin="xlFormulas"), found('"TRUE"'), found('"TRUE"', lookin="xlFormulas"), found('"#N/A"'),
+  found('"NA()"', lookin="xlFormulas", lookat="xlPart"), found("123"), found("True"))
+T("TFind", "fd_empty", *fd("FD3"), found('""'), found('""', lookin="xlFormulas"), found('"*"'), found('"*"', direction="xlPrevious"),
+  found('"*"', lookin="xlFormulas", direction="xlPrevious"), found('"*"', lookat="xlPart", direction="xlPrevious"),
+  "N: " + fnd('"*"', on="ws.Cells", lookin="xlFormulas", lookat="xlPart", direction="xlPrevious", after="ws.Cells(1, 1)") + ".Row",
+  "N: " + fnd('"*"', on="ws.Cells", lookin="xlFormulas", lookat="xlPart", order="xlByColumns", direction="xlPrevious",
+              after="ws.Cells(1, 1)") + ".Column",
+  found('"*"', on='ws.Range("D1:E3")'))
+T("TFind", "fd_wild", *fd("FD4"), found('"T*l"'), found('"?otal"'), found('"a~*b"'), found('"a*b"'), found('"x~?y"'), found('"x?y"'),
+  found('"*total"', case="True"), found('"Total"', lookat="xlPart", case="True"), found('"S?b"'), found('"*"', lookat="xlPart"),
+  found('"?"'), found('"1*"'), found('"12?"'), found('"~~"'), found('"Sub*"', lookat="xlPart"))
+T("TFind", "fd_scope", *fd("FD5"), found('"Total"', on='ws.Range("A3")'), found('"Total"', on="ws.Columns(2)"),
+  found('"Subtotal"', on="ws.Rows(2)"), found('"Subtotal"', on="ws.Cells"), found('"Sub"', on='ws.Range("B1:C2")'),
+  found('"Total"', on='ws.Range("B2")'), found('"zzz"', on='ws.Range("A3")'))
+FH_FIND = 'ws.Range("A1:E13").AutoFilter 2, "North"'
+T("TFind", "fd_hidden", ws_("FDH1"), FH_FIND, "S: Vis(ws)", found('"South"', on='ws.Range("B1:B13")'),
+  found('"South"', on='ws.Range("B1:B13")', lookin="xlFormulas"), "ws.AutoFilterMode = False", "ws.Rows(3).Hidden = True",
+  found('"south"', on='ws.Range("B1:B13")'), found('"south"', on='ws.Range("B1:B13")', lookin="xlFormulas"), "ws.Rows(3).Hidden = False",
+  "ws.Columns(2).Hidden = True", found('"East"', on='ws.Range("A1:C13")'), found('"East"', on='ws.Range("A1:C13")', lookin="xlFormulas"),
+  "ws.Columns(2).Hidden = False")
+T("TFind", "fd_next", *fd("FD6"), "Set c = " + fnd('"total"', lookat="xlPart"), 's = ""', "If Not c Is Nothing Then", "first = c.Address",
+  "For k = 1 To 10", 's = s & c.Address & ";"', "Set c = r.FindNext(c)", "If c.Address = first Then Exit For", "Next k", "End If", "S: s",
+  'S: AddrOf(r.FindPrevious(ws.Range("B2")))', "S: AddrOf(r.FindNext())", 'S: AddrOf(r.FindNext(ws.Range("A6")))',
+  "Set c = " + fnd('"Subtotal"', order="xlByColumns"), "S: AddrOf(c)", "S: AddrOf(r.FindNext(c))", "S: AddrOf(r.FindPrevious(c))",
+  'S: AddrOf(ws.Range("A1:A6").FindNext(ws.Range("A1")))')
+T("TFind", "fd_remember", *fd("FD7"), "Set c = " + fnd('"total"', lookat="xlWhole", order="xlByColumns", case="True"),
+  'S: AddrOf(r.Find("Subtot"))', 'S: AddrOf(r.Find("Subtotal"))', 'S: AddrOf(r.Find("246"))', 'S: AddrOf(r.Find("TOTAL"))',
+  'ws.Range("E1").Value = "zzz"', rep('ws.Range("E1:E2")', '"zzz"', '"y"'), 'S: AddrOf(r.Find("Subtot"))', 'S: AddrOf(r.Find("Subtotal"))',
+  'S: AddrOf(r.Find("TOTAL"))', 'S: AddrOf(r.Find("246"))', 'ws.Range("E1").Value = "ZZZ"', rep('ws.Range("E1:E2")', '"ZZZ"', '"y"', case="True"),
+  'V: ws.Range("E1").Value', 'S: AddrOf(r.Find("TOTAL"))')
+T("TFind", "fd_replace", *fd("FD8"), "V: " + rep("r", '"total"', '"sum"', lookat="xlWhole").replace(".Replace ", ".Replace(") + ")",
+  'S: ShowBlock(ws.Range("A1:C2"))', 'V: ws.Range("A6").Value', rep('ws.Range("A3:C3")', '"total"', '"X"'), 'V: ws.Range("A3").Value',
+  rep('ws.Range("A4")', '"2"', '"9"'), 'V: ws.Range("A4").Value', 'V: ws.Range("B4").Value', rep('ws.Range("B4")', '"A4"', '"C1"'),
+  'S: ws.Range("B4").Formula', 'V: ws.Range("B4").Value', rep('ws.Range("B7")', '"a"', '""'), 'V: ws.Range("B7").Value',
+  rep('ws.Range("C7")', '"t*l"', '"Q"'), 'V: ws.Range("C7").Value', rep('ws.Range("C2")', '"S*l"', '"W"', lookat="xlWhole"),
+  'V: ws.Range("C2").Value', rep('ws.Range("A5")', '"1234.5"', '"99"', lookat="xlWhole"), 'V: ws.Range("A5").Value',
+  'S: ws.Range("A5").Text')
+T("TFind", "fd_replace2", *fd("FD9"), rep('ws.Range("A1:C2")', '"Total"', '"T"', lookat="xlWhole", case="True"),
+  'S: ShowBlock(ws.Range("A1:C2"))', rep('ws.Range("A1")', '"T"', '"Z"', lookat="xlWhole"), 'V: ws.Range("A1").Value',
+  'V: ws.Range("B2").Value', rep('ws.Range("C3")', '"~*"', '"+"'), 'V: ws.Range("C3").Value', rep('ws.Range("A2")', '"TOTAL"', '"Big"'),
+  'V: ws.Range("A2").Value')
+# a filter shows rows 2, 4 and 9 (North); North is in rows 8 and 13 too, which it hides
+T("TFind", "fd_replace3", ws_("FDH2"), FH_FIND, rep('ws.Range("B1:B13")', '"North"', '"N"'), 'V: ws.Range("B2").Value',
+  'V: ws.Range("B8").Value', 'V: ws.Range("B13").Value', "S: Vis(ws)")
+# one each: what Excel may refuse, or answer otherwise than the rest
+FD_ONE = [["E: Set c = " + fnd('"Total"', on='ws.Range("A1:A3")', after='ws.Range("C5")')],
+          ["E: Set c = " + fnd('"Total"', after='ws.Range("A1:B2")')],
+          [found("DateSerial(2024, 1, 5)", on='ws.Range("A1:C7")')], [found('"2024"', on='ws.Range("A7:C7")', lookin="xlFormulas", lookat="xlPart")],
+          [found('"2024"', on='ws.Range("A7:C7")', lookat="xlPart")], [found('"12345"', on='ws.Range("A1:A2")')],
+          [found('"12,345.00"', on='ws.Range("A1:A2")')],
+          [rep('ws.Range("B3")', '"123"', '"1/2"'), 'S: TypeName(ws.Range("B3").Value)']]
+for k, lines in enumerate(FD_ONE, 1):
+    T("TFind", f"fd_one{k}", *fd("FDN" if k in (6, 7) else "FD10"), *lines)
+SHEETS += [(f"FD{k}", [12] * 5, FD_ROWS) for k in range(1, 11)] + [(f"FDH{k}", [8, 12, 12, 12, 8], FILTER_ROWS) for k in (1, 2)]
+SHEETS += [("FDN", [3], [[(12345, "money")], ["x"]])]
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

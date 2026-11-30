@@ -68,7 +68,7 @@ Some come with limits, and stop the run outside them:
 | Workbook | Activate, ActiveSheet, Name, Names, Protect, ProtectStructure, ProtectWindows, Save (the copy is saved when the run ends), Sheets, Unprotect, Worksheets |
 | Sheets, Worksheets | Count, Item, Select (selecting several sheets groups them, as in Excel) |
 | Worksheet | Activate, AutoFilterMode, Calculate, Cells, CodeName, Columns, Evaluate, FilterMode, Index, Name (renaming a sheet updates the formulas and names that refer to it), Parent, Paste, Protect, ProtectContents, ProtectDrawingObjects, Protection (its Allow... options), ProtectionMode, ProtectScenarios, Range, Rows, Select, ShowAllData, Sort, Tab (below), Unprotect, UsedRange, Visible |
-| Range | Activate, Address, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, Resize, Row, Rows, Select, Sort, Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
+| Range | Activate, Address, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Find, FindNext, FindPrevious (below), Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, Replace (below), Resize, Row, Rows, Select, Sort, Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
 | Sort (Worksheet.Sort) | SortFields (Add, Add2, Clear, Count), SetRange, Header, MatchCase, Orientation, SortMethod, Apply |
 | Name | Name, RefersTo, RefersToRange |
 | WorksheetFunction | Every worksheet function MacroPress calculates that Excel lets VBA reach by name (below), and Transpose |
@@ -122,8 +122,8 @@ protection, fills, cuts and worksheet functions listed below.
   columns, and its cells above keep theirs. Several cells with different formats read as `Null`, and rows and columns
   formatted whole count in `UsedRange`. `Locked` is set and read the same way. `NumberFormatLocal`, `Style` and an
   array of formats stop the run.
-- **`Text`** gives what the cell shows for text, for the General format and for plain number formats (`0.00`,
-  `#,##0.00`). It stops the run for any other format, and wherever the column's width would decide what shows:
+- **`Text`** gives what the cell shows for text, for the General format, for plain number formats (`0.00`,
+  `#,##0.00`) and for percentages (`0%`, `0.00%`). It stops the run for any other format, and wherever the column's width would decide what shows:
   Excel rounds a number that does not fit, or shows `####`. So it does for a number whose font, alignment or column
   width changed (below).
 - **A filtered range**: a value, an array, a clear, a number format or a fill reaches only the rows the filter shows,
@@ -171,10 +171,31 @@ protection, fills, cuts and worksheet functions listed below.
   whose conditional formats, validation, hyperlinks or charts cover the cells moved: those parts are not rewritten.
 
 Not modelled: `Range.Delete` and `Range.Insert` (moving cells would have to move every reference to them),
-`Range.Find`, `Range.SpecialCells`, `Sheets.Add`, `Workbooks.Add`, `Workbooks.Open`, `Workbook.SaveAs`,
+`Range.SpecialCells`, `Sheets.Add`, `Workbooks.Add`, `Workbooks.Open`, `Workbook.SaveAs`,
 `Workbook.Close`, `Application.Run`, formats other than number formats and `Locked` (`Font`, `Interior`, `Borders`,
 `ColumnWidth`: never read, and set only when the run passes over them, below), `PageSetup`, charts, pivot tables,
 shapes and comments.
+
+## Find and Replace
+
+- **`Find`** goes through the range by rows or by columns (`SearchOrder`), from the cell after `After` (the top-left
+  cell when left out) round to `After` itself, or backwards with `SearchDirection:=xlPrevious`; a single cell is
+  searched alone. It finds text that matches `What` whole or in part (`LookAt`), with `*`, `?` and `~`, without regard
+  to case unless `MatchCase`; a number is looked for as Excel writes it. Nothing found is `Nothing`; an `After` outside
+  the range, or of several cells, is error 13.
+- **`LookIn:=xlValues`** reads what each cell shows, as `Text` has it, and passes over hidden rows and columns: a number
+  that may show `####` in a narrow column stops the run only where its text and `####` would answer differently.
+  **`xlFormulas`** reads what the formula bar shows (a formula, a constant as typed, `50%` for a percentage) and passes
+  over only the rows a filter hides; a date there, which the formula bar writes by regional settings, stops the run.
+  `""` finds a cell that shows nothing, and `*` never does.
+- **`FindNext`** and **`FindPrevious`** go on with the last `Find`'s `What` and settings, from the cell given.
+- **What Excel keeps**: `LookIn`, `LookAt` and `SearchOrder` stay from one `Find` to the next, and from `Replace`, which
+  sets `LookIn` to formulas; `MatchCase` does not. A `Find` that leaves out one that no `Find` of the run has set (Excel
+  would take it from the last `Find`, maybe made at the keyboard) is worked out with every value it may have, and
+  answered where they all find the same cell; else the run stops.
+- **`Replace`** changes, in each cell's formula-bar text, the parts that match (a `*` taking the shortest it can) or
+  the whole that does, and writes the cell again as if typed: `12a` less its `a` is the number 12, `=A4*2` made
+  `=C1*2` is that formula. It passes over the rows a filter hides, and gives `True`.
 
 ## How a sheet looks (`--skip-appearance`)
 

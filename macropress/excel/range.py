@@ -34,7 +34,7 @@ from ..values import (
     to_str,
     typed_number,
 )
-from . import looks
+from . import finding, looks
 from .addresses import (
     R1C1Formula,
     area_text,
@@ -688,6 +688,24 @@ class Range(VBAObject):
     def m_insert(self, shift=None, copyorigin=None):
         raise VBANotImplemented("Range.Insert (shifting cells and every reference to them)")
 
+    # --- finding ---
+    def m_find(self, what, after=None, lookin=None, lookat=None, searchorder=None, searchdirection=None, matchcase=None,
+               matchbyte=None, searchformat=None):  # fmt: skip
+        """The first cell that matches, or Nothing: see finding.py."""
+        return finding.find(self, what, after, lookin, lookat, searchorder, searchdirection, matchcase, matchbyte,
+                            searchformat)  # fmt: skip
+
+    def m_findnext(self, after=None):
+        return finding.find_again(self, after, previous=False)
+
+    def m_findprevious(self, after=None):
+        return finding.find_again(self, after, previous=True)
+
+    def m_replace(self, what, replacement, lookat=None, searchorder=None, matchcase=None, matchbyte=None,
+                  searchformat=None, replaceformat=None, formulaversion=None):  # fmt: skip
+        return finding.replace(self, what, replacement, lookat, searchorder, matchcase, matchbyte, searchformat,
+                               replaceformat, formulaversion)  # fmt: skip
+
     def m_autofit(self):
         """AutoFit, of rows or columns (of any other range it is error 1004). Widths and heights are not modelled, but
         what AutoFit does that a macro sees is (recorded): it shows the rows and columns again that were hidden (not
@@ -1260,10 +1278,6 @@ class Range(VBAObject):
             return first
         second = criterion_from_text(criteria2)
         return BoolCriterion("or" if op == 2 else "and", first, second)
-
-    # --- not modelled yet ---
-    def m_find(self, *args, **kwargs):
-        raise VBANotImplemented("Range.Find")
 
     def m_sort(
         self,

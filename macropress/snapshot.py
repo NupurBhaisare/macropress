@@ -60,7 +60,7 @@ def take(book):
         sheets[s.name] = {"cells": cells, "formulas": formulas}
         af = s.autofilter
         view["sheets"][s.name] = {
-            "selection": area_text(*s.sel, absolute=False),
+            "selection": ",".join(area_text(*a, absolute=False) for a in s.sel),
             "active_cell": f"{col_letters(s.active_cell[1])}{s.active_cell[0]}",
             "hidden_rows": _compress(s.hidden_rows),
             "autofilter": None

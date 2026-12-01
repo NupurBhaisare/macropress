@@ -19,7 +19,7 @@ split into eight groups. Each can be built, checked against Excel and released b
 | --- | --- | --- | --- | --- |
 | 1 | [First lines of a recorded macro](#1-the-first-lines-of-a-recorded-macro) | `.Font`, unless told to pass over it (1.1 to 1.5 are done) | nothing | small, five pieces |
 | 2 | [Worksheet functions](#2-worksheet-functions) | `TEXT` (2.1 to 2.6 are done) | nothing | large, ships in slices |
-| 3 | [Finding and collecting](#3-finding-and-collecting) | `SpecialCells`, `Union`, `New Collection`, `RemoveDuplicates` (3.1 is done) | nothing (a Windows recording for `Dictionary`) | medium |
+| 3 | [Finding and collecting](#3-finding-and-collecting) | `New Collection`, `RemoveDuplicates` (3.1 and 3.2 are done) | nothing (a Windows recording for `Dictionary`) | medium |
 | 4 | [Numbers as text](#4-numbers-as-text) | `.Text` of a date, `Format(x, "mmm-yy")`, `TEXT()` | 1 | medium |
 | 5 | [Appearance](#5-appearance) | `Font`, `Interior`, `Borders`, `ColumnWidth`, `Merge` | 1, 4 | large |
 | 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Rows.Delete`, `Insert`, `Sheets.Add`, `Sheets.Copy` | 3 for filtered deletes, 5 for copies | very large |
@@ -316,6 +316,16 @@ among empty cells; `Replace` over rows or columns hidden by hand, or of text tha
 - `Replace` writes each cell again as if typed, so it can turn text into a number or break a formula (**probe**).
 
 ### 3.2 Ranges of several areas, `Union`, `SpecialCells`
+
+**Status**: done, recorded from Excel first (36 tests). What it settled: `Union` joins an area to the one added last
+that makes a rectangle with it and moves the two to the end, while `SpecialCells` builds its areas from the last cell
+back, joining the area there longest, and orders them by their last row; a copy of several areas, or of a filtered
+range, pastes values and formats, never formulas; `Hidden` is set only through `Rows`, `Columns`, `EntireRow` or
+`EntireColumn` (`Range("7:7").Hidden` is error 1004); `SpecialCells` on one cell means the whole sheet, but for visible
+cells only where something is hidden; the last cell stays where cleared cells were until `UsedRange` is read, and moves
+up from a hidden row. Left open: a copy of areas in a grid or that overlap; how Excel picks between two areas to join
+where it matters; `SpecialCells` of comments, validation and conditional formats, of a range whose areas overlap where
+a cell met twice matters, and of blanks before the used range is settled; `Delete` of what they find (group 6).
 
 - `Areas`, `Count` (cells in two areas count twice), `Address`, the order of `For Each`.
 - `Rows.Count`, `Row` and reading `Value` give the *first area only*. Macros lean on this without knowing

@@ -151,7 +151,7 @@ def apply_filter(sheet):
             if r in sheet.hidden_rows and r in sheet.manual_hidden:
                 app.note("AF-REFILTER-UNHIDES")
                 sheet.manual_hidden.discard(r)
-            sheet.hidden_rows.discard(r)
+            sheet.show_again([r])
         else:
             sheet.hidden_rows.add(r)
     sheet.changed = True

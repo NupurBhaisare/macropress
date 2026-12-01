@@ -207,9 +207,8 @@ def _read_sheet(pkg, part, sheet, sst, formats, book):
             chosen = sels[-1]
         if chosen is not None:
             active = parse_area(chosen.get("activeCell", "A1")) or (1, 1, 1, 1)
-            sq = (chosen.get("sqref", chosen.get("activeCell", "A1")) or "A1").split()[0]
-            area = parse_area(sq) or active
-            sheet.sel = area
+            areas = [parse_area(sq) for sq in (chosen.get("sqref", chosen.get("activeCell", "A1")) or "A1").split()]
+            sheet.sel = [a for a in areas if a is not None] or [active]
             sheet.active_cell = (active[0], active[1])
 
     def style_of(s):

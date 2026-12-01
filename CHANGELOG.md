@@ -94,6 +94,15 @@ The first public release.
   text, passing over the rows a filter hides). The settings Excel keeps from one `Find` to the next are kept, and one
   a run has not set is answered only where it makes no difference. `Replace` re-enters each cell as typed. `Text`
   shows percentages (`0%`, `0.00%`).
+- Ranges of several areas, `Union` and `SpecialCells` ([roadmap](docs/roadmap.md), 3.2), recorded from Excel first (36
+  more tests in the parity suite): `Range("A1:B2,D4")`, `Union`, `Intersect`, `Areas` and a selection of several
+  areas. What Excel answers from the first area alone (`Row`, `Rows.Count`, `Value`, `Formula`, `Cells(i)`, `Hidden`)
+  comes from it; writing, clearing, number formats, locks and `EntireRow.Hidden` reach every area. `Union` joins areas
+  that make one rectangle as Excel does, and is answered only where how Excel picks between two makes no difference.
+  `Copy` pastes areas that share their rows or columns closed up, values and formats only. `SpecialCells` finds
+  constants and formulas by kind, blanks within the used range, the visible cells and the last cell, and gives them as
+  the areas Excel makes of them. `SUM`, `COUNT`, `COUNTA`, `AVERAGE`, `MAX` and `MIN` from VBA take a range of several
+  areas; `Worksheet.AutoFilter` gives its `Range`; `Formula` and `FormulaR1C1` of several cells give an array.
 
 ### Fixed
 
@@ -180,6 +189,9 @@ Found by running those macros in both Excel and MacroPress and comparing every a
   in it, and formula text was kept as typed (`=sum(a1)`) where Excel keeps `=SUM(A1)`. A dynamic array that spilled a
   range left out the range's blank cells past its data. A `Formula2` formula of one value that takes ranges whole
   was saved as a formula that is not a dynamic array, which Excel then works out another way.
+- **Found with ranges of several areas**: a copy of a filtered range pasted the formulas of the rows it shows, their
+  references moved; Excel pastes their values, with their formats. `Range("7:7").Hidden = True` hid the row, where
+  Excel refuses it (error 1004): only `Rows`, `Columns`, `EntireRow` and `EntireColumn` hide rows and columns.
 
 ### Changed
 

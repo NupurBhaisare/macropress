@@ -789,9 +789,9 @@ def _write_view(root, sheet, selected):
     sel.set("activeCell", f"{col_letters(c)}{r}")
     sel.set(
         "sqref",
-        area_text(*sheet.sel, absolute=False)
-        if sheet.sel[0:2] != sheet.sel[2:4]
-        else f"{col_letters(sheet.sel[1])}{sheet.sel[0]}",
+        " ".join(
+            area_text(*a, absolute=False) if a[0:2] != a[2:4] else f"{col_letters(a[1])}{a[0]}" for a in sheet.sel
+        ),
     )
 
 

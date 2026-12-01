@@ -149,7 +149,7 @@ class ErrorHandling(Runner):
         # nor passed off as a mistake in the macro: a property the model cannot set, or a VBA function it does not
         # cover, is "not modelled", which On Error does not skip
         for body in (
-            'Range("A1:B3").SpecialCells(4).Select',
+            'Range("A1:B3").SpecialCells(-4144).Select',
             'Range("A1").NumberFormatLocal = "0.00"',
             'Set o = CreateObject("Scripting.Dictionary")',
             'Shell "notepad.exe"',
@@ -1018,6 +1018,61 @@ class ExcelModel(Runner):
             self.prints(cells + "Set c = r.FindNext()")
         with self.assertRaisesRegex(VBANotImplemented, "among empty cells"):  # whether an empty cell matches ""
             self.prints(cells + 'Set c = r.Find("", LookIn:=xlValues, LookAt:=xlWhole, SearchOrder:=xlByRows)')
+
+    def test_ranges_of_several_areas_as_excel_does(self):
+        body = (
+            'Set r = Range("D4:E9,A1:B2")\n'
+            "Debug.Print r.Address, r.Count, r.Areas.Count, r.Row, r.Rows.Count, r.Cells(3).Address, "
+            "r.Offset(1, 1).Address, r.EntireRow.Address\n"
+            's = ""\nFor Each c In Range("A1:B2,B2:C3")\ns = s & c.Address(0, 0) & " "\nNext\nDebug.Print s\n'
+            "Set u = Nothing\nFor i = 6 To 1 Step -1\nIf i <> 3 Then\nIf u Is Nothing Then\nSet u = Cells(i, 1)\nElse\n"
+            "Set u = Union(u, Cells(i, 1))\nEnd If\nEnd If\nNext\n"
+            'Debug.Print u.Address, Union(Range("A1:A3,C1"), Range("A2")).Address, '
+            'Union(Range("A2,B1"), Range("B2")).Address, Intersect(Range("A1:B2,B2:C3"), Range("B1:B3")).Address\n'
+            'Range("G1:G2,I3").Value = 7\nRange("N1:N2,P3").Formula = "=A1*10"\n'
+            'Debug.Print Range("G2").Value, Range("I3").Value, Range("P3").Formula, Range("G1,I3").Value\n'
+            "On Error Resume Next\nu.Hidden = True\nDebug.Print Err.Number, Rows(4).Hidden\nErr.Clear\n"
+            "u.EntireRow.Hidden = True\nDebug.Print Err.Number, Rows(4).Hidden"
+        )
+        # the areas as written, in order; Row, Rows.Count and Cells(i) from the first; Union joins areas that make one
+        # rectangle, the one added last first, and puts what it joined at the end; Hidden only through EntireRow
+        expected = [
+            "$D$4:$E$9,$A$1:$B$2 16 2 4 6 $D$5 $E$5:$F$10,$B$2:$C$3 $4:$9,$1:$2",
+            "A1 B1 A2 B2 B2 C2 B3 C3 ",
+            "$A$4:$A$6,$A$1:$A$2 $C$1,$A$1:$A$3 $A$2,$B$1:$B$2 $B$1:$B$3",
+            "7 7 =C3*10 7",
+            "1004 False",
+            "0 True",
+        ]
+        self.assertEqual(self.prints(body), expected)
+
+    def test_special_cells_and_the_visible_rows_of_a_filter(self):
+        cells = (
+            'Range("A1").Value = "K"\nRange("B1").Value = "N"\n'
+            'For i = 2 To 6\nCells(i, 1).Value = Mid("xyxzx", i - 1, 1)\nCells(i, 2).Value = i * 10\nNext\n'
+            'Range("C2").Formula = "=B2*2"\nRange("C4").Formula = "=B4*2"\n'
+        )
+        body = cells + (
+            'Debug.Print Range("A1:C6").SpecialCells(xlCellTypeConstants).Address, '
+            'Range("A1:C6").SpecialCells(xlCellTypeFormulas).Address, Range("C1:C6").SpecialCells(xlCellTypeBlanks).Address\n'
+            'Range("A1:C6").AutoFilter 1, "x"\nSet v = Range("A1:C6").SpecialCells(xlCellTypeVisible)\n'
+            "Debug.Print v.Address, v.Count, v.Rows.Count, v.Areas(3).Row\n"
+            'v.Copy Range("E1")\nDebug.Print Range("E4").Value, Range("G2").Formula, Range("G2").Value\n'
+            'Range("H9").Value = 1\nRange("H9").ClearContents\n'
+            "Debug.Print Cells.SpecialCells(xlCellTypeLastCell).Address, ActiveSheet.UsedRange.Address, "
+            "Cells.SpecialCells(xlCellTypeLastCell).Address\n"
+            'On Error Resume Next\nSet w = Range("A3:C3").SpecialCells(xlCellTypeVisible)\nDebug.Print Err.Number'
+        )
+        # constants and formulas of each kind, blanks within the used range; the visible rows of a filter as areas,
+        # copied closed up, a formula as its value; the last cell stays where a cell was cleared until UsedRange
+        expected = [
+            "$A$1:$B$6 $C$2,$C$4 $C$1,$C$3,$C$5:$C$6",
+            "$A$1:$C$2,$A$4:$C$4,$A$6:$C$6 12 2 6",
+            "x 40 40",
+            "$H$9 $A$1:$G$6 $G$6",
+            "1004",
+        ]
+        self.assertEqual(self.prints(body), expected)
 
 
 class MovingFormulas(Runner):

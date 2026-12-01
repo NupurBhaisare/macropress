@@ -64,19 +64,20 @@ Some come with limits, and stop the run outside them:
 
 | Object | Members |
 | --- | --- |
-| Application (and the globals) | ActiveCell, ActiveSheet, ActiveWindow (below), ActiveWorkbook, Calculate, Calculation, Cells, Columns, CutCopyMode, DisplayAlerts, DisplayStatusBar, EnableEvents, Evaluate (and `[A1+1]`), Intersect, Range, Rows, ScreenUpdating, Selection, Sheets, StatusBar, ThisWorkbook, Wait, Workbooks, WorksheetFunction, Worksheets, and the worksheet functions by name (`Application.Match`, below) |
+| Application (and the globals) | ActiveCell, ActiveSheet, ActiveWindow (below), ActiveWorkbook, Calculate, Calculation, Cells, Columns, CutCopyMode, DisplayAlerts, DisplayStatusBar, EnableEvents, Evaluate (and `[A1+1]`), Intersect, Range, Rows, ScreenUpdating, Selection, Sheets, StatusBar, ThisWorkbook, Union (below), Wait, Workbooks, WorksheetFunction, Worksheets, and the worksheet functions by name (`Application.Match`, below) |
 | Workbook | Activate, ActiveSheet, Name, Names, Protect, ProtectStructure, ProtectWindows, Save (the copy is saved when the run ends), Sheets, Unprotect, Worksheets |
 | Sheets, Worksheets | Count, Item, Select (selecting several sheets groups them, as in Excel) |
-| Worksheet | Activate, AutoFilterMode, Calculate, Cells, CodeName, Columns, Evaluate, FilterMode, Index, Name (renaming a sheet updates the formulas and names that refer to it), Parent, Paste, Protect, ProtectContents, ProtectDrawingObjects, Protection (its Allow... options), ProtectionMode, ProtectScenarios, Range, Rows, Select, ShowAllData, Sort, Tab (below), Unprotect, UsedRange, Visible |
-| Range | Activate, Address, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Find, FindNext, FindPrevious (below), Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, Replace (below), Resize, Row, Rows, Select, Sort, Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
+| Worksheet | Activate, AutoFilter (its Range and FilterMode), AutoFilterMode, Calculate, Cells, CodeName, Columns, Evaluate, FilterMode, Index, Name (renaming a sheet updates the formulas and names that refer to it), Parent, Paste, Protect, ProtectContents, ProtectDrawingObjects, Protection (its Allow... options), ProtectionMode, ProtectScenarios, Range, Rows, Select, ShowAllData, Sort, Tab (below), Unprotect, UsedRange, Visible |
+| Range | Activate, Address, Areas, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Find, FindNext, FindPrevious (below), Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, Replace (below), Resize, Row, Rows, Select, Sort, SpecialCells (below), Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
+| Areas | Count, Item, For Each |
 | Sort (Worksheet.Sort) | SortFields (Add, Add2, Clear, Count), SetRange, Header, MatchCase, Orientation, SortMethod, Apply |
 | Name | Name, RefersTo, RefersToRange |
 | WorksheetFunction | Every worksheet function MacroPress calculates that Excel lets VBA reach by name (below), and Transpose |
 
 Within those, a few cases stop the run: `PasteSpecial` with `Transpose`, `SkipBlanks` or an `Operation`; `Sort` by
 colour, with a custom order or left to right; `AutoFilter` with criteria other than values, comparisons and wildcards;
-`Address` in R1C1 style; ranges with several areas (`Range("A1:B2,D1:D5")`, `Union`); and the cases of number formats,
-protection, fills, cuts and worksheet functions listed below.
+`Address` in R1C1 style; the members of a range of several areas other than those below; and the cases of number
+formats, protection, fills, cuts and worksheet functions listed below.
 
 ### Worksheet functions from VBA
 
@@ -169,9 +170,11 @@ protection, fills, cuts and worksheet functions listed below.
   table or an array formula, of whole rows or columns that are hidden or formatted whole, or that moves the end of a
   range along it (Excel stretches the range) or part of it to another sheet, stops the run. So does saving a copy
   whose conditional formats, validation, hyperlinks or charts cover the cells moved: those parts are not rewritten.
+- **A copy of a filtered range** takes only the rows the filter shows, and pastes their values and formats: a formula
+  is pasted as its value, as Excel pastes it. So does a copy of several areas (below).
 
 Not modelled: `Range.Delete` and `Range.Insert` (moving cells would have to move every reference to them),
-`Range.SpecialCells`, `Sheets.Add`, `Workbooks.Add`, `Workbooks.Open`, `Workbook.SaveAs`,
+`Sheets.Add`, `Workbooks.Add`, `Workbooks.Open`, `Workbook.SaveAs`,
 `Workbook.Close`, `Application.Run`, formats other than number formats and `Locked` (`Font`, `Interior`, `Borders`,
 `ColumnWidth`: never read, and set only when the run passes over them, below), `PageSetup`, charts, pivot tables,
 shapes and comments.
@@ -196,6 +199,42 @@ shapes and comments.
 - **`Replace`** changes, in each cell's formula-bar text, the parts that match (a `*` taking the shortest it can) or
   the whole that does, and writes the cell again as if typed: `12a` less its `a` is the number 12, `=A4*2` made
   `=C1*2` is that formula. It passes over the rows a filter hides, and gives `True`.
+
+## Ranges of several areas, `Union` and `SpecialCells`
+
+- **Several areas**: `Range("A1:B2,D4")` keeps its areas as written, in order, none joined (a space may follow a comma;
+  areas of two sheets are error 1004). `Count` counts every cell, one in two areas twice; `Address`, `Areas` and
+  `For Each` (cells, `Rows` or `Columns`) go through every area in turn. `Row`, `Column`, `Rows.Count`,
+  `Columns.Count`, `Rows(i)`, `Cells(i)`, `Value`, `Formula`, `Text` and `Hidden` answer for the first area alone;
+  `Offset`, `EntireRow` and `EntireColumn` move or widen each area, and `Resize` is error 1004. Writing `Value` or a
+  formula, `ClearContents`, `Clear`, `NumberFormat`, `Locked` and `EntireRow.Hidden` reach every area, a formula
+  written for the first cell of the first area; `NumberFormat` and `Locked` read `Null` where the areas differ.
+  `Range` of a range of several areas alone is error 1004, and with a second cell takes the first area. `Select`
+  selects them all, the first cell of the first area active; and the selection is saved so.
+- **`Union`** adds the ranges' areas one after another: an area that makes one rectangle with one already there joins
+  it, and the two go to the end as one (`Union(Range("A1:A3,C1"), Range("A2"))` is `$C$1,$A$1:$A$3`); areas that
+  overlap without making a rectangle stay apart, their shared cells counted twice. Where an area could join either of
+  two, Excel takes the one added last: answered only where that makes no difference to the result. `Nothing` among
+  the ranges is error 5, ranges of two sheets error 1004. **`Intersect`** meets each area of the first range with each
+  of the next, and joins the pieces as `Union` does.
+- **`Hidden`** is set only through `Rows`, `Columns`, `EntireRow` or `EntireColumn`: of `Range("7:7")` or of a
+  `Union` of rows it is error 1004, and hides nothing.
+- **`Copy`** of areas that share their columns pastes them one under another, in the sheet's order; of areas that
+  share their rows, side by side; values and formats only, a formula as its value. Any other shape is error 1004; areas
+  that overlap or lie in a grid, and hidden rows among them, stop the run.
+- **`SpecialCells`** finds `xlCellTypeConstants` and `xlCellTypeFormulas` of the kinds `Value` adds up (numbers,
+  dates among them, text, `TRUE`/`FALSE`, errors), `xlCellTypeBlanks`, `xlCellTypeVisible` and `xlCellTypeLastCell`.
+  Constants, formulas and blanks are looked for only within the used range (a formula that gives `""` is text, not
+  blank), visible cells anywhere. A range of one cell means the whole sheet; for visible cells only where a row or
+  column is hidden, else it is the cell itself. The cells found come as the areas Excel makes of them, recorded for
+  every shape tried: taken from the last cell back to the first, each joining the area it makes a rectangle with that
+  has been there longest, then ordered by their last row. None found is error 1004, as is any `SpecialCells` on a
+  protected sheet. **The last cell** is the last row and the last column in use, each on its own; it stays where
+  cells were cleared until `UsedRange` is read, and on a hidden row it is the row above. Comments, validation and
+  conditional formats, a `Value` other than those kinds, and blanks while the last cell is still where cleared cells
+  were, stop the run; so do merged cells, array formulas and spilled arrays in the range.
+- **From VBA**, `SUM`, `COUNT`, `COUNTA`, `AVERAGE`, `MAX` and `MIN` take a range of several areas as its areas given
+  one after another; any other function given one stops the run.
 
 ## How a sheet looks (`--skip-appearance`)
 

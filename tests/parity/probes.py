@@ -2730,6 +2730,244 @@ for k, lines in enumerate(FD_ONE, 1):
     T("TFind", f"fd_one{k}", *fd("FDN" if k in (6, 7) else "FD10"), *lines)
 SHEETS += [(f"FD{k}", [12] * 5, FD_ROWS) for k in range(1, 11)] + [(f"FDH{k}", [8, 12, 12, 12, 8], FILTER_ROWS) for k in (1, 2)]
 SHEETS += [("FDN", [3], [[(12345, "money")], ["x"]])]
+# -------------------------------------------------------------------------------------------- ranges of several areas
+# 3.2: ranges of several areas (typed with commas, Union, Intersect, Areas) and SpecialCells, on sheets of their own
+# (Area and Spec rows below). Their names are not cell addresses, so that a sheet can be named in a range's text.
+def each(expr, var="x", shown="x.Address(False, False)"):
+    """What For Each goes through, one after another."""
+    return ['s = ""', f"For Each {var} In {expr}", f's = s & {shown} & ";"', f"Next {var}", "S: s"]
+
+
+def united(loop, cell):
+    """A Union built up in a loop, as macros build one: the first cell, then Union with each next one."""
+    ends = ["Next" if line.startswith("For ") else "End If" for line in reversed(loop)]
+    return ["Set u = Nothing", *loop, "If u Is Nothing Then", f"Set u = {cell}", "Else", f"Set u = Union(u, {cell})", "End If", *ends]
+
+
+T("TAreas", "ma_text", ws_("Area1"), 'S: ws.Range("A1:B2,D4").Address', 'N: ws.Range("A1:B2,B2:C3").Count',
+  'N: ws.Range("A1:B2,B2:C3").Areas.Count', 'S: ws.Range("A1:B2,B2:C3").Areas(2).Address', 'S: ws.Range("C1,A1").Address',
+  'S: ws.Range("A1,A2").Address', 'S: ws.Range("A1:B2,D4").Address(False, False)', 'S: ws.Range("A1,A1").Address',
+  'N: ws.Range("A1,A1").Count', 'S: ws.Range("A:A,C:C").Address', 'N: ws.Range("A:A,C:C").Count', 'S: ws.Range("1:2,5:5").Address',
+  'N: ws.Range("A1:B2,D4").Cells.Count', 'S: ws.Range("$A$1:$B$2,d4").Address', 'S: ws.Range(ws.Range("A1,C3")).Address')
+T("TAreas", "ma_text2", ws_("Area1"), 'S: ws.Range("A1, B2").Address', 'E: Set x = ws.Range("Area1!A1,Area2!A1")',
+  'S: ws.Range("Area1!A1,B2").Address', 'S: ws.Range("A1,Area1!B2").Address', 'N: ws.Range("A1").Areas.Count',
+  'S: ws.Range("A1:B2").Areas(1).Address', 'E: Set x = ws.Range("A1,C3").Areas(3)', 'E: Set x = ws.Range("A1,C3").Areas(0)',
+  'S: TypeName(ws.Range("A1,C3").Areas)', 'S: TypeName(ws.Range("A1,C3"))', 'N: ws.Range("A1,C3").Areas.Item(2).Row',
+  'S: ws.Range("A1,C3").Areas(1).Parent.Name', *each('ws.Range("A1:B2,D4,C3").Areas', "a", "a.Address"),
+  'S: ws.Range(ws.Range("A1,C3"), ws.Range("B2")).Address')
+# what a range of several areas answers from its first area, and what from all of them
+T("TAreas", "ma_first", ws_("Area1"), 'Set r = ws.Range("D4:E9,A1:B2")', "N: r.Rows.Count", "N: r.Columns.Count", "N: r.Row",
+  "N: r.Column", "S: r.Rows(2).Address", "S: r.Columns(2).Address", "S: r.Cells(3).Address", "S: r.Cells(13).Address",
+  "S: r.Cells(2, 1).Address", "S: r.Item(1).Address", "S: r.Offset(1, 1).Address", "S: r.Resize(1, 1).Address",
+  "S: r.EntireRow.Address", "S: r.EntireColumn.Address", "S: r.Cells.Address")
+T("TAreas", "ma_first2", ws_("Area1"), 'S: ws.Range("A1,B1").EntireRow.Address', 'S: ws.Range("A1,A2").EntireRow.Address',
+  'S: ws.Range("A1,A2").EntireColumn.Address', 'N: ws.Range("A1,B1").EntireRow.Count', 'S: ws.Range("A1:B2,D4:E5").Rows(3).Address',
+  'N: ws.Range("A1:B2,D4:E5").Rows(1).Count', *each('ws.Range("A1:B2,D4:E5").Rows'), *each('ws.Range("A1:B2,D4:E5").Columns'),
+  *each('ws.Range("A1:B2,B2:C3")'), *each('ws.Range("C3,A1:B1")'), 'N: ws.Range("A1:B2,D4:E5").Cells(5).Row',
+  'E: Set x = ws.Range("C3,A1").Offset(-1, 0)', 'S: ws.Range("A1:B2,D4:E5").Rows.Address')
+T("TAreas", "ma_values", ws_("Area2"), 'V: ws.Range("A1,C3").Value', 'S: TypeName(ws.Range("A1:B2,C3").Value)',
+  'N: UBound(ws.Range("A1:B2,C3").Value, 1)', 'V: ws.Range("C3,A1:B2").Value', 'V: ws.Range("A1,C3").Value2',
+  'ws.Range("E1:E2,F3").Value = 7', 'S: ShowBlock(ws.Range("E1:F3"))', 'ws.Range("H1:I2,K4:L4").Value = ws.Range("A1:B2").Value',
+  'S: ShowBlock(ws.Range("H1:L4"))', 'ws.Range("N1:N2,P3:P4").Formula = "=A1*10"', "S: FJoin(ws, 14, 2) & FJoin(ws, 16, 4)",
+  'ws.Range("R2,T5").FormulaR1C1 = "=R[-1]C"', 'S: ws.Range("R2").Formula & "|" & ws.Range("T5").Formula',
+  'S: TypeName(ws.Range("N1:N2,P3").Formula)', 'V: ws.Range("N1,P3").Formula', 'V: ws.Range("A1,C3").Text',
+  'ws.Range("V1:V3,X1").Value = Array(1, 2)', 'S: ShowBlock(ws.Range("V1:X3"))')
+T("TAreas", "ma_clear", ws_("Area3"), 'ws.Range("A1,C3").NumberFormat = "0.00"', "S: NFJoin(ws, 1, 3) & NFJoin(ws, 3, 3)",
+  'V: ws.Range("A1,C3").NumberFormat', 'ws.Range("C3").NumberFormat = "0%"', 'V: ws.Range("A1,C3").NumberFormat',
+  'V: ws.Range("C3,A1").NumberFormat', 'V: ws.Range("A1:A2,C3").Locked', 'ws.Range("C3").Locked = False',
+  'V: ws.Range("A1,C3").Locked', 'V: ws.Range("C3,A1").Locked', 'ws.Range("A1,C3").Locked = False', 'V: ws.Range("A1").Locked',
+  'ws.Range("A2:A3,C1").ClearContents', "S: ColJoin(ws, 1, 3) & ColJoin(ws, 3, 3)", 'ws.Range("B1:B3").NumberFormat = "0.0"',
+  'ws.Range("B1,B3").Clear', "S: ColJoin(ws, 2, 3) & NFJoin(ws, 2, 3)")
+# Union: when it joins areas into one, and in what order it keeps them
+T("TAreas", "ma_union", ws_("Area4"), 'S: Union(ws.Range("A1"), ws.Range("A2")).Address',
+  'S: Union(ws.Range("A1"), ws.Range("B1")).Address', 'S: Union(ws.Range("A2"), ws.Range("A1")).Address',
+  'S: Union(ws.Range("A1"), ws.Range("A3")).Address', 'S: Union(ws.Range("A1"), ws.Range("A3"), ws.Range("A2")).Address',
+  'S: Union(ws.Range("A1:A2"), ws.Range("A2:A3")).Address', 'N: Union(ws.Range("A1:A2"), ws.Range("A2:A3")).Count',
+  'S: Union(ws.Range("A1:B2"), ws.Range("B2:C3")).Address', 'N: Union(ws.Range("A1:B2"), ws.Range("B2:C3")).Count',
+  'S: Union(ws.Range("A1:C3"), ws.Range("B2")).Address', 'S: Union(ws.Range("B2"), ws.Range("A1:C3")).Address',
+  'S: Union(ws.Range("A1"), ws.Range("A1")).Address', 'S: Union(ws.Range("A5"), ws.Range("A1")).Address',
+  'S: Union(ws.Range("A1:A2"), ws.Range("B1:B3")).Address', 'S: Union(ws.Range("A1:B1"), ws.Range("A2:B2")).Address')
+T("TAreas", "ma_union2", ws_("Area4"), 'E: Set u = Union(ws.Range("A1"), ThisWorkbook.Worksheets("Area1").Range("A1"))',
+  "S: Union(ws.Rows(2), ws.Rows(3)).Address", "S: Union(ws.Rows(2), ws.Rows(4)).Address",
+  'S: Union(ws.Range("A1,C1"), ws.Range("B1")).Address', 'S: Union(ws.Range("A1:A3"), ws.Range("A2")).Address',
+  'S: Union(ws.Range("A1,A1"), ws.Range("B5")).Address', 'S: Union(ws.Range("B1"), ws.Range("A1"), ws.Range("C1")).Address',
+  'S: Union(ws.Range("A1:B2"), ws.Range("C1:C2")).Address', 'S: Union(ws.Range("A1:B2"), ws.Range("A3:B3")).Address',
+  'S: Union(ws.Range("A1:B2"), ws.Range("A1:B3")).Address', 'S: Union(ws.Range("A1:B3"), ws.Range("A2:B4")).Address',
+  'E: Set u = Union(Nothing, ws.Range("A1"))', "S: Union(ws.Columns(1), ws.Columns(2)).Address",
+  'S: Union(ws.Range("C3"), ws.Range("A1"), ws.Range("B2")).Address', 'S: Union(ws.Range("A1:A2,C1"), ws.Range("A3")).Address')
+T("TAreas", "ma_union3", ws_("Area4"), *united(["For i = 1 To 6", "If i <> 3 Then"], "ws.Cells(i, 1)"), "S: u.Address",
+  "N: u.Areas.Count", "N: u.Count", *united(["For i = 6 To 1 Step -1", "If i <> 3 Then"], "ws.Cells(i, 1)"), "S: u.Address", *united(["For Each k In Array(2, 3, 5, 6, 8)"], "ws.Rows(k)"), "S: u.Address",
+  *united(["For i = 1 To 4"], "ws.Cells(1, i)"), "S: u.Address", *united(["For i = 1 To 2", "For j = 1 To 2"], "ws.Cells(i, j)"),
+  "S: u.Address", "N: u.Areas.Count", *united(["For j = 1 To 2", "For i = 1 To 2"], "ws.Cells(i, j)"), "S: u.Address",
+  *united(["For i = 1 To 3", "For j = 1 To 3"], "ws.Cells(i, j)"), "S: u.Address",
+  *united(["For j = 1 To 3", "For i = 1 To 3"], "ws.Cells(i, j)"), "S: u.Address")
+T("TAreas", "ma_intersect", ws_("Area4"), 'S: AddrOf(Intersect(ws.Range("A1:A10,C1:C10"), ws.Rows(2)))',
+  'S: AddrOf(Intersect(ws.Range("A1:B2,B2:C3"), ws.Range("B1:B3")))', 'S: AddrOf(Intersect(ws.Range("A1:A10,C1:C10"), ws.Range("B1:B5")))',
+  'S: AddrOf(Intersect(ws.Range("B1:B5"), ws.Range("A1:A10,C1:C10")))', 'S: AddrOf(Intersect(ws.Range("A1:C3"), ws.Range("B2:D4,A3:A9")))',
+  'S: AddrOf(Intersect(ws.Range("A1:A2,A2:A3"), ws.Range("A2")))', 'S: AddrOf(Intersect(ws.Range("A1:C3,E1:G3"), ws.Range("B1:F1")))',
+  'S: AddrOf(Intersect(ws.Range("A1:C3,E1:G3"), ws.Range("B1:F2,B3")))', 'S: AddrOf(Intersect(ws.Range("A1:B2,C3"), ws.Range("A1:B2,C3")))',
+  'S: AddrOf(Intersect(ws.Range("A1:A5"), ws.Range("A2,A4"), ws.Range("A4:A5")))',
+  'S: AddrOf(Intersect(ws.Range("A1:A3,A5"), ws.Range("A1:A5")))', 'S: AddrOf(Intersect(ws.Rows(2), ws.Range("A1:A10,C1:C10")))')
+T("TAreas", "ma_select", ws_("Area5"), "ws.Activate", 'ws.Range("A1:A2,C3").Select', "S: Selection.Address", "S: ActiveCell.Address",
+  "N: Selection.Areas.Count", "N: Selection.Count", 'ws.Range("C3").Activate', "S: Selection.Address", "S: ActiveCell.Address",
+  'ws.Range("C3,A1:A2").Select', "S: ActiveCell.Address", 'ws.Range("A1:A3").Value = 1', 'ws.Range("C3").Value = 2',
+  'ws.Range("A1,C3").Select', "Selection.ClearContents", "S: ColJoin(ws, 1, 3) & ColJoin(ws, 3, 3)", 'ws.Range("A1").Select',
+  f'{W("Out")}.Activate')
+T("TAreas", "ma_hidden", ws_("Area6"), "Set u = Union(ws.Rows(3), ws.Rows(5))", "u.Hidden = True", "S: Vis(ws)",
+  'ws.Range("A2,A4").EntireRow.Hidden = True', "S: Vis(ws)", 'V: ws.Range("A3,A5").EntireRow.Hidden',
+  'V: ws.Range("A3,A6").EntireRow.Hidden', 'V: ws.Range("A6,A3").EntireRow.Hidden', 'V: ws.Range("A3:A6").EntireRow.Hidden',
+  'ws.Range("A1:A20").EntireRow.Hidden = False', "S: Vis(ws)", "Set u = Union(ws.Columns(2), ws.Columns(4))", "u.Hidden = True",
+  "V: ws.Columns(2).Hidden", "V: ws.Columns(3).Hidden", "V: ws.Columns(4).Hidden", 'E: ws.Range("A1,C3").Hidden = True',
+  'V: ws.Range("B1,D1").EntireColumn.Hidden', 'ws.Columns("A:F").Hidden = False')
+# Copy: areas that share their columns (or rows) are pasted closed up; any other shape is refused
+T("TAreas", "ma_copy", ws_("Area7"), 'Set ws2 = ThisWorkbook.Worksheets("Area8")', 'ws.Range("C5").Formula = "=A4*2"',
+  'ws.Range("A1:B2,A4:B5").Copy ws2.Range("A1")', 'S: ShowBlock(ws2.Range("A1:B5"))', 'ws.Range("A1:A3,C1:C3").Copy ws2.Range("E1")',
+  'S: ShowBlock(ws2.Range("E1:G3"))', 'E: ws.Range("A1:A2,C3:C5").Copy ws2.Range("I1")', 'S: ShowBlock(ws2.Range("I1:K3"))',
+  'E: ws.Range("A1:B2,B2:C3").Copy ws2.Range("I5")', 'E: ws.Range("A1:B2,A4:A5").Copy ws2.Range("I9")',
+  'E: ws.Range("A1,B2").Copy ws2.Range("I12")', 'ws.Range("A4:C5,A1:C1").Copy ws2.Range("A10")', 'S: ShowBlock(ws2.Range("A10:C12"))',
+  'S: ws2.Range("C11").Formula & "|" & ws2.Range("C12").Formula', 'ws.Range("C1,A1").Copy ws2.Range("E10")',
+  'S: ShowBlock(ws2.Range("E10:G10"))', 'ws.Range("A1:A2,B1:B2").Copy ws2.Range("E14")', 'S: ShowBlock(ws2.Range("E14:G15"))',
+  "Set u = Union(ws.Rows(1), ws.Rows(3))", 'u.Copy ws2.Range("A20")', 'S: ShowBlock(ws2.Range("A20:C22"))')
+# the visible cells of a filtered list, as macros copy them: a filter on Region shows rows 2, 4 and 9 (North)
+T("TAreas", "ma_copyf", ws_("Area9"), 'Set ws2 = ThisWorkbook.Worksheets("Area10")', 'ws.Range("A1:E13").AutoFilter 2, "North"',
+  'Set r = ws.Range("A1:E13").SpecialCells(xlCellTypeVisible)', "S: r.Address", "N: r.Count", "N: r.Rows.Count", "N: r.Areas.Count",
+  "N: r.Areas(3).Row", 'r.Copy ws2.Range("A1")', "S: ColJoin(ws2, 1, 5) & ColJoin(ws2, 3, 5)", 'r.EntireRow.Copy ws2.Range("A20")',
+  'S: ShowBlock(ws2.Range("A20:B24"))',
+  'N: ws.Range("B2:B13").SpecialCells(xlCellTypeVisible).Count', 'S: ws.Range("B1").SpecialCells(xlCellTypeVisible).Address',
+  "S: ws.Columns(2).SpecialCells(xlCellTypeVisible).Address", "S: AddrOf(ws.AutoFilter.Range.SpecialCells(xlCellTypeVisible))",
+  "N: ws.AutoFilter.Range.Columns(1).SpecialCells(xlCellTypeVisible).Count",
+  'S: ws.Range("B1:B13").SpecialCells(xlCellTypeConstants).Address', 'E: Set r = ws.Range("A3:E3").SpecialCells(xlCellTypeVisible)',
+  'S: AddrOf(ws.Range("B3").SpecialCells(xlCellTypeVisible))')
+T("TAreas", "ma_funcs", ws_("Area2"), 'V: Application.WorksheetFunction.Sum(ws.Range("A1:A2,C3"))', 'V: Application.Sum(ws.Range("A1,A1"))',
+  'V: Application.WorksheetFunction.CountA(ws.Range("A1:B2,C3"))',
+  'V: Application.WorksheetFunction.Max(Union(ws.Range("A1"), ws.Range("C3")))', 'V: Application.Sum(ws.Range("A1:A2,C3"), 1)',
+  'V: Application.WorksheetFunction.Average(ws.Range("A1,C3"))', 'V: Application.Count(ws.Range("A1:C1,A3"))')
+# SpecialCells: Spec1 holds constants and formulas of each kind; the formulas are written by the tests
+SC_F = ['ws.Range("B2").Formula = "=A1*2"', 'ws.Range("C2").Formula = "=""x"""', 'ws.Range("D2").Formula = "="""""',
+        'ws.Range("C3").Formula = "=NA()"', 'ws.Range("D3").Formula = "=A1>0"', 'ws.Range("B5").Value = CVErr(2007)']
+T("TSpecial", "sc_kinds", ws_("Spec1"), *SC_F, 'Set r = ws.Range("A1:D6")', "S: r.SpecialCells(xlCellTypeConstants).Address",
+  "S: r.SpecialCells(xlCellTypeConstants, xlNumbers).Address", "S: r.SpecialCells(xlCellTypeConstants, xlTextValues).Address",
+  "S: r.SpecialCells(xlCellTypeConstants, xlLogical).Address", "S: r.SpecialCells(xlCellTypeConstants, xlErrors).Address",
+  "S: r.SpecialCells(xlCellTypeConstants, xlNumbers + xlTextValues).Address", "S: r.SpecialCells(xlCellTypeFormulas).Address",
+  "S: r.SpecialCells(xlCellTypeFormulas, xlNumbers).Address", "S: r.SpecialCells(xlCellTypeFormulas, xlTextValues).Address",
+  "S: r.SpecialCells(xlCellTypeFormulas, xlErrors).Address", "S: r.SpecialCells(xlCellTypeFormulas, xlLogical).Address",
+  "S: r.SpecialCells(xlCellTypeBlanks).Address", "N: r.SpecialCells(xlCellTypeBlanks).Count",
+  'E: Set x = ws.Range("B3:B4").SpecialCells(xlCellTypeConstants)')
+T("TSpecial", "sc_where", ws_("Spec1"), *SC_F, "S: ws.Columns(1).SpecialCells(xlCellTypeBlanks).Address",
+  'S: ws.Range("A1:F8").SpecialCells(xlCellTypeBlanks).Address', 'S: ws.Range("A1").SpecialCells(xlCellTypeConstants).Address',
+  'S: ws.Range("E9").SpecialCells(xlCellTypeConstants).Address', 'S: ws.Range("A1").SpecialCells(xlCellTypeBlanks).Address',
+  'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address', "S: ws.Cells.SpecialCells(xlCellTypeLastCell).Address",
+  'S: ws.Range("B2:C3").SpecialCells(xlCellTypeLastCell).Address', "S: ws.Rows(1).SpecialCells(xlCellTypeConstants).Address",
+  'S: AddrOf(ws.Range("E1:F2").SpecialCells(xlCellTypeBlanks))', 'S: ws.Range("A1:A2").SpecialCells(xlCellTypeVisible).Address',
+  'S: ws.Range("A1:D6").SpecialCells(xlCellTypeFormulas, 23).Address', 'S: ws.Range("A2").SpecialCells(xlCellTypeVisible).Address',
+  'S: ws.Range("D1").SpecialCells(xlCellTypeBlanks).Address')
+# the areas SpecialCells makes of cells scattered about: each shape (x a constant) on three rows of its own, then a big one
+SHAPES = ["xx./x../...", "xxx/xx./...", "x../xx./x..", ".x./xx./...", "x.x/.x./x.x", "xxx/.x./.x.", "x../xx./.xx", "xxx/x.x/xxx",
+          "xx./xx./..x", ".xx/xx./xx."]
+BIG_SHAPE = "x.xx./xx.x./..xxx/x...x/xxxx./.x.xx"
+SHAPE_ROWS = [row for shape in SHAPES for row in [["x" if ch == "x" else None for ch in line] for line in shape.split("/")] + [[]]]
+SHAPE_ROWS += [["x" if ch == "x" else None for ch in line] for line in BIG_SHAPE.split("/")]
+SHAPE_BLOCKS = [f"A{4 * k + 1}:C{4 * k + 3}" for k in range(len(SHAPES))] + ["A41:E46"]
+T("TSpecial", "sc_shapes1", ws_("Spec2"), *(f'S: ws.Range("{b}").SpecialCells(xlCellTypeConstants).Address' for b in SHAPE_BLOCKS))
+T("TSpecial", "sc_shapes2", ws_("Spec2"), *(f'S: ws.Range("{b}").SpecialCells(xlCellTypeBlanks).Address' for b in SHAPE_BLOCKS))
+T("TSpecial", "sc_each", ws_("Spec2"), *each('ws.Range("A1:C3").SpecialCells(xlCellTypeConstants)'),
+  *each('ws.Range("A41:E46").SpecialCells(xlCellTypeBlanks).Areas'), 'N: ws.Range("A41:E46").SpecialCells(xlCellTypeConstants).Rows.Count',
+  'N: ws.Range("A41:E46").SpecialCells(xlCellTypeConstants).Row', 'N: ws.Range("A41:E46").SpecialCells(xlCellTypeConstants).Column',
+  'S: ws.Range("A41:E46").SpecialCells(xlCellTypeConstants).Cells(2).Address')
+T("TSpecial", "sc_visible", ws_("Spec3"), "ws.Rows(3).Hidden = True", "ws.Columns(3).Hidden = True",
+  'S: ws.Range("A1:E6").SpecialCells(xlCellTypeVisible).Address', 'N: ws.Range("A1:E6").SpecialCells(xlCellTypeVisible).Count',
+  'S: ws.Range("B2:D4").SpecialCells(xlCellTypeVisible).Address', "ws.Rows(5).Hidden = True",
+  'S: ws.Range("A1:E6").SpecialCells(xlCellTypeVisible).Address', "ws.Columns(1).Hidden = True",
+  'S: ws.Range("A1:E6").SpecialCells(xlCellTypeVisible).Address', 'S: ws.Range("A1:E6").SpecialCells(xlCellTypeConstants).Address',
+  'S: AddrOf(ws.Range("C1:C6").SpecialCells(xlCellTypeVisible))', *each('ws.Range("A1:E4").SpecialCells(xlCellTypeVisible)'),
+  'S: ws.Range("A1").SpecialCells(xlCellTypeVisible).Address', 'S: AddrOf(ws.Range("A1:E6").SpecialCells(xlCellTypeBlanks))',
+  'ws.Rows("1:10").Hidden = False', 'ws.Columns("A:F").Hidden = False')
+# the usual ways macros fill or clear what SpecialCells finds
+T("TSpecial", "sc_write", ws_("Spec4"), 'ws.Range("C2").Formula = "=C1+1"', 'ws.Range("C4").Formula = "=C3*2"',
+  'ws.Range("A2:A7").SpecialCells(xlCellTypeBlanks).FormulaR1C1 = "=R[-1]C"', "S: FJoin(ws, 1, 7)", "S: ColJoin(ws, 1, 7)",
+  'ws.Range("B1:B7").SpecialCells(xlCellTypeBlanks).Value = 0', "S: ColJoin(ws, 2, 7)",
+  'ws.Range("C1:C5").SpecialCells(xlCellTypeConstants).ClearContents', "S: FJoin(ws, 3, 5)",
+  'ws.Range("D2:D6").SpecialCells(xlCellTypeBlanks).Formula = "=C1"', "S: FJoin(ws, 4, 6)",
+  'ws.Range("C1:C5").SpecialCells(xlCellTypeFormulas).NumberFormat = "0.0"', "S: NFJoin(ws, 3, 5)")
+LAST_ROWS = [[1, 2, 3], [4, 5, 6], [7, 8, 9], [], [None, None, None, None, 10]]
+T("TSpecial", "sc_last1", ws_("Spec5"), 'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address',
+  "S: ws.Cells.SpecialCells(xlCellTypeLastCell).Address", 'S: ws.Range("C2:D3").SpecialCells(xlCellTypeLastCell).Address',
+  'ws.Range("G2").Value = 1', 'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address',
+  "N: ws.Cells.SpecialCells(xlCellTypeLastCell).Row")
+T("TSpecial", "sc_last2", ws_("Spec6"), 'ws.Range("E5").ClearContents', 'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address',
+  "S: ws.UsedRange.Address", 'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address', 'ws.Range("A1:G5").ClearContents',
+  'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address', "S: ws.UsedRange.Address",
+  'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address')
+T("TSpecial", "sc_protect", ws_("Spec7"), "Set x = Nothing", "ws.Protect", 'E: Set x = ws.Range("A1:B3").SpecialCells(xlCellTypeConstants)',
+  "S: AddrOf(x)", 'E: Set x = ws.Range("A1:B3").SpecialCells(xlCellTypeVisible)', 'E: Set x = ws.Range("A1:B3").SpecialCells(xlCellTypeBlanks)',
+  'E: Set x = ws.Range("A1").SpecialCells(xlCellTypeLastCell)', "ws.Unprotect")
+# on a filtered list: what SpecialCells finds in rows the filter hides, and what a write to it reaches
+T("TSpecial", "sc_filtered", ws_("Spec8"), 'ws.Range("A1:E13").AutoFilter 2, "North"',
+  'S: ws.Range("B1:B13").SpecialCells(xlCellTypeConstants).Address', 'S: ws.Range("B1:B13").SpecialCells(xlCellTypeBlanks).Address',
+  'ws.Range("B2:B13").SpecialCells(xlCellTypeBlanks).Value = "?"', "S: ColJoin(ws, 2, 13)",
+  'ws.Range("E2:E13").SpecialCells(xlCellTypeVisible).Value = "v"', "S: ColJoin(ws, 5, 13)")
+SHEETS += [("Area1", [8] * 6, [[r * 10 + c for c in range(1, 6)] for r in range(1, 10)]), ("Area2", [8] * 24, [[1, 2, 3], [4, 5, 6], [7, 8, 9]]),
+           ("Area3", [8] * 3, [[1, 2, 3], [4, 5, 6], [7, 8, 9]]), ("Area4", [8], []), ("Area5", [8] * 3, []), ("Area6", [8] * 6, []),
+           ("Area7", [8] * 3, [[1, "a", 10], [2, "b", 20], [3, "c", 30], [4, "d", 40], [5, "e"]]), ("Area8", [8] * 12, []),
+           ("Area9", [8, 12, 12, 12, 8], FILTER_ROWS), ("Area10", [8, 12, 12, 12, 8], [])]
+SHEETS += [("Spec1", [8] * 4, [[1, "a", True], [], [2.5], ["b", None, (d("2024-01-05"), "date"), 5], [], [7]]),
+           ("Spec2", [8] * 5, SHAPE_ROWS), ("Spec3", [8] * 5, [[r * 5 + c for c in range(1, 6)] for r in range(6)]),
+           ("Spec4", [8] * 4, [["H", 10, 1, "k"], [1, None, 2], [None, 20, 3, 5], [None, None, 4], [2, None, 5, 6], [None, 30], [3]]),
+           ("Spec5", [8] * 7, LAST_ROWS), ("Spec6", [8] * 7, LAST_ROWS), ("Spec7", [8] * 2, [[1, 2], [None, 3]]),
+           ("Spec8", [8, 12, 12, 12, 8], FILTER_ROWS)]
+
+# what the first recording left open: which area a Union joins first, and where an area it takes in ends up
+T("TAreas", "ma_union4", ws_("Area4"), 'S: Union(ws.Range("A1:A3,C1"), ws.Range("A2")).Address',
+  'S: Union(ws.Range("A1,C1"), ws.Range("A1:A3")).Address', 'S: Union(ws.Range("A2,B1"), ws.Range("B2")).Address',
+  'S: Union(ws.Range("B1,A2"), ws.Range("B2")).Address', 'S: Union(ws.Range("A1,C1"), ws.Range("A1")).Address',
+  'S: Union(ws.Range("A1,C1,B2"), ws.Range("B1")).Address', 'S: Union(ws.Range("B2,E5,A1:C3"), ws.Range("G7")).Address',
+  'S: Union(ws.Range("A1:C3,E5,B2"), ws.Range("G7")).Address')
+# hiding rows through a Union of rows, or through rows named in text; and what Count gives for whole rows
+T("TAreas", "ma_hidden2", ws_("Area15"), "Set u = Union(ws.Rows(3), ws.Rows(5))", "E: u.Hidden = True", "S: Vis(ws)",
+  'E: ws.Range("3:3,5:5").Hidden = True', "S: Vis(ws)", 'E: ws.Range("7:7").Hidden = True', "S: Vis(ws)", "E: u.EntireRow.Hidden = True",
+  "S: Vis(ws)", 'ws.Rows("1:20").Hidden = False', "N: u.Count", "N: Union(ws.Rows(2), ws.Rows(3)).Count",
+  'N: ws.Range("A1,A3").EntireRow.Count', 'N: ws.Range("3:3,5:5").Count', "ws.Rows(2).Hidden = True",
+  'V: ws.Range("A2,A3").EntireRow.Hidden', 'V: ws.Range("A3,A2").EntireRow.Hidden', "ws.Rows(3).Hidden = True",
+  'V: ws.Range("A2,A3").EntireRow.Hidden', 'ws.Rows("1:20").Hidden = False')
+# what a copy of several areas brings besides values: number formats, locks, formulas
+T("TAreas", "ma_copy2", ws_("Area11"), 'Set ws2 = ThisWorkbook.Worksheets("Area12")', 'ws.Range("D1:D3").Formula = "=C1*2"',
+  'ws.Range("D1:D3").NumberFormat = "0.0"', 'ws.Range("A1:D1,A3:D3").Copy ws2.Range("A1")',
+  "S: NFJoin(ws2, 1, 2) & NFJoin(ws2, 2, 2) & NFJoin(ws2, 3, 2) & NFJoin(ws2, 4, 2)", "S: FJoin(ws2, 4, 2)",
+  'S: ShowBlock(ws2.Range("A1:D2"))', 'ws.Range("A1:A3,C1:D3").Copy ws2.Range("F1")', "S: NFJoin(ws2, 6, 3) & NFJoin(ws2, 7, 3) & NFJoin(ws2, 8, 3)",
+  "S: FJoin(ws2, 8, 3)", 'ws.Range("B2").Locked = False', 'ws.Range("A2:B2,A3:B3").Copy ws2.Range("J1")', 'V: ws2.Range("K1").Locked')
+T("TAreas", "ma_copyf2", ws_("Area13"), 'Set ws2 = ThisWorkbook.Worksheets("Area12")', 'ws.Range("F1").Value = "Twice"',
+  'ws.Range("F2:F13").Formula = "=C2*2"', 'ws.Range("A1:F13").AutoFilter 2, "North"',
+  'ws.Range("A1:F13").SpecialCells(xlCellTypeVisible).Copy ws2.Range("A10")',
+  'S: ws2.Range("F11").Formula & "|" & ws2.Range("F12").Formula & "|" & ws2.Range("F13").Formula',
+  'S: ws2.Range("C11").NumberFormat & "|" & ws2.Range("D11").NumberFormat & "|" & ws2.Range("C12").NumberFormat',
+  'S: ShowBlock(ws2.Range("C10:F13"))')
+T("TAreas", "ma_copyf3", ws_("Area16"), 'Set ws2 = ThisWorkbook.Worksheets("Area12")', 'ws.Range("F2:F13").Formula = "=C2*2"',
+  'ws.Range("A1:F13").AutoFilter 2, "North"', 'ws.Range("A1:F13").Copy ws2.Range("A20")',
+  'S: ws2.Range("F21").Formula & "|" & ws2.Range("F22").Formula & "|" & ws2.Range("F23").Formula',
+  'S: ws2.Range("C21").NumberFormat & "|" & ws2.Range("D21").NumberFormat')
+# Formula of several cells: what each element is
+T("TAreas", "ma_formula", ws_("Area14"), 'ws.Range("G1").Formula = "=A1*2"', 'ws.Range("H1").Value = CVErr(2042)',
+  'f = ws.Range("A1:H1").Formula', "V: f(1, 1)", "V: f(1, 2)", "V: f(1, 3)", "V: f(1, 4)", "V: f(1, 5)", "V: f(1, 6)", "V: f(1, 7)",
+  "V: f(1, 8)", 'g = ws.Range("F1:G1").FormulaR1C1', "V: g(1, 2)", 'ws.Range("N1:N2,P3").Value = "=A1*10"',
+  "S: FJoin(ws, 14, 2) & FJoin(ws, 16, 3)", 'S: ws.Range(ws.Range("B2"), ws.Range("A1,C3")).Address',
+  'S: TypeName(ws.Range("A1:B1").Formula)')
+T("TSpecial", "sc_more1", ws_("Spec9"), "ws.Columns(2).Hidden = True", 'S: ws.Range("A1").SpecialCells(xlCellTypeVisible).Address',
+  'S: ws.Range("A1:C2,A5:C6").SpecialCells(xlCellTypeVisible).Address', "ws.Columns(2).Hidden = False")
+T("TSpecial", "sc_more2", ws_("Spec11"), 'ws.Range("B2,C4,D3").ClearContents',
+  'S: ws.Range("A1:C3,B2:D4").SpecialCells(xlCellTypeBlanks).Address', 'S: ws.Range("A1:B3,C1:D4").SpecialCells(xlCellTypeConstants).Address',
+  'S: ws.Range("C1:D4,A1:B3").SpecialCells(xlCellTypeConstants).Address', 'N: ws.Range("A1:C3,B2:D4").SpecialCells(xlCellTypeConstants).Count')
+T("TSpecial", "sc_last3", ws_("Spec12"), 'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address', 'ws.Range("H9").Value = 1',
+  'ws.Range("H9").ClearContents', 'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address', "S: ws.UsedRange.Address",
+  'ws.Range("J3").NumberFormat = "0.0"', 'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address', "ws.Rows(12).Hidden = True",
+  'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address', "S: ws.UsedRange.Address", "ws.Rows(12).Hidden = False")
+T("TSpecial", "sc_last4", ws_("Spec10"), 'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address',
+  'S: AddrOf(ws.Range("A1:B2").SpecialCells(xlCellTypeBlanks))', 'S: AddrOf(ws.Range("A1").SpecialCells(xlCellTypeConstants))')
+SHEETS += [("Area11", [10] * 4, [[(d("2024-01-05"), "date"), (1250, "money"), 5], [(d("2024-02-29"), "date"), (2100, "money"), 6],
+                                  [(d("2024-03-01"), "date"), (99, "money"), 7]]), ("Area12", [10] * 12, []),
+           ("Area13", [8, 12, 12, 12, 8, 8], FILTER_ROWS), ("Area14", [10] * 16, [[5, "txt", None, (d("2024-01-05"), "date"), True, 1.5]]),
+           ("Area15", [8] * 3, []), ("Area16", [8, 12, 12, 12, 8, 8], FILTER_ROWS)]
+SHEETS += [("Spec9", [8] * 5, [[r * 5 + c for c in range(1, 6)] for r in range(6)]), ("Spec10", [8], []),
+           ("Spec11", [8] * 5, [[r * 5 + c for c in range(1, 6)] for r in range(6)]), ("Spec12", [8] * 10, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])]
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

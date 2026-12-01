@@ -581,3 +581,13 @@ def test_buttons_are_listed_by_the_text_they_show(tmp_path):
         ("Clear & Reset", "Reset_Sheet", "Data"),
         ("Run & Save", "Build_Report", "Data"),
     }
+
+
+def test_a_selection_of_several_areas_and_what_was_written_to_them_are_saved(tmp_path):
+    vba = 'Range("A1:A2,C3").Select\nSelection.Value = 7\nRange("C3").Activate'
+    sheet = _press(_workbook(tmp_path / "in.xlsx"), tmp_path / "out.xlsx", vba)
+    assert sheet.sel == [(1, 1, 2, 1), (3, 3, 3, 3)]
+    assert sheet.active_cell == (3, 3)
+    assert [_value(sheet, 1, 1), _value(sheet, 2, 1), _value(sheet, 3, 3)] == [7.0, 7.0, 7.0]
+    with zipfile.ZipFile(tmp_path / "out.xlsx") as z:
+        assert 'activeCell="C3" sqref="A1:A2 C3"' in z.read("xl/worksheets/sheet1.xml").decode()

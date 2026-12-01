@@ -12,11 +12,12 @@ from ..values import (
     to_long,
     to_str,
 )
+from .areas import intersect, union
 from .constants import XL_CONSTANTS
 from .finding import FindState
 from .functions import APPLICATION_OWN, WorksheetFunction, evaluate
 from .looks import Window
-from .range import Range
+from .range import Range, several
 
 # ---------------------------------------------------------------------------
 # Application and globals
@@ -103,9 +104,12 @@ class Application(VBAObject):
 
     def get_selection(self):
         s = self.book.active
-        r1, c1, r2, c2 = s.sel
         group = list(self.book.selected) if len(self.book.selected) > 1 and s in self.book.selected else None
-        return Range(s, r1, c1, r2, c2, group=group)
+        if len(s.sel) > 1:
+            if group:
+                raise VBANotImplemented("a selection of several areas while sheets are grouped")
+            return several(s, s.sel)
+        return Range(s, *s.sel[0], group=group)
 
     def get_sheets(self, index=None):
         return self.book.get_sheets(index)
@@ -168,22 +172,33 @@ class Application(VBAObject):
     get_displaystatusbar, let_displaystatusbar = _setting("displaystatusbar")
 
     def m_intersect(self, *ranges):
+        """The cells the ranges share: each area of the first met with each of the next, joined as Union joins them
+        (recorded); Nothing where they share none."""
         rs = [r for r in ranges if r is not None]
         if not rs or any(not isinstance(r, Range) for r in rs):
             raise VBARuntimeError(13, "Type mismatch")
         sheet = rs[0].sheet
-        r1, c1, r2, c2 = rs[0].rect
+        if any(r.sheet is not sheet for r in rs):
+            raise VBARuntimeError(1004, "Method 'Intersect' of object '_Application' failed")
+        found = rs[0].areas
         for r in rs[1:]:
-            if r.sheet is not sheet:
-                raise VBARuntimeError(1004, "Method 'Intersect' of object '_Application' failed")
-            r1, c1 = max(r1, r.r1), max(c1, r.c1)
-            r2, c2 = min(r2, r.r2), min(c2, r.c2)
-        if r1 > r2 or c1 > c2:
-            return NOTHING
-        return Range(sheet, r1, c1, r2, c2)
+            found = intersect(found, r.areas)
+        return several(sheet, found) if found else NOTHING
 
     def m_union(self, *ranges):
-        raise VBANotImplemented("Application.Union (multi-area ranges)")
+        """The ranges' areas joined as Excel joins them (see areas.union). Nothing among them is error 5, and ranges of
+        two sheets error 1004 (recorded)."""
+        rs = [r for r in ranges if r is not None]
+        if any(r is NOTHING for r in rs):
+            raise VBARuntimeError(5, "Invalid procedure call or argument")
+        if len(rs) < 2 or any(not isinstance(r, Range) for r in rs):
+            raise VBANotImplemented("Union of fewer than two ranges, or of what is not a range")
+        sheet = rs[0].sheet
+        if any(r.sheet is not sheet for r in rs):
+            raise VBARuntimeError(1004, "Method 'Union' of object '_Global' failed")
+        if any(r.group and len(r.group) > 1 for r in rs):
+            raise VBANotImplemented("Union of a selection while several sheets are grouped")
+        return several(sheet, union([a for r in rs for a in r.areas]))
 
     def m_calculate(self):
         self.book.recalc_all()

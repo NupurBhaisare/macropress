@@ -181,6 +181,7 @@ def sort_range(sheet, rect, keys, header, match_case, orientation):
     for r in rows:
         sheet.book.forget_formulas(sheet, r, c1, r, c2)
     moved = []
+    before = {(r, c) for r in rows for c in sheet.rows.get(r, {}) if c1 <= c <= c2}
     for target, (_, source, cells) in zip(rows, ordered, strict=False):
         row = sheet.rows.setdefault(target, {})
         for c in [c for c in row if c1 <= c <= c2]:
@@ -195,6 +196,9 @@ def sort_range(sheet, rect, keys, header, match_case, orientation):
     for r in rows:
         if r in sheet.rows and not sheet.rows[r]:
             del sheet.rows[r]
+    for r, c in before:
+        if c not in sheet.rows.get(r, {}):
+            sheet.left(r, c)
     sheet.changed = True
     sheet.book.cells_changed(sheet, r1, c1, r2, c2)
     for r, c, text in moved:

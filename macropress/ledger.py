@@ -48,7 +48,11 @@ ASSUMPTIONS = {
         "An AutoFilter criterion is matched against the text each cell shows (1,250.00, not 1250), ignoring case and "
         "the spaces around it, with * ? ~ wildcards; <, > and <> against a number go by the cell's value.",
     ),
-    "COPY-VISIBLE-IN-FILTER": ("verified", "Copying a range on a filtered sheet copies only the visible rows."),
+    "COPY-VISIBLE-IN-FILTER": (
+        "verified",
+        "Copying a range on a filtered sheet copies only the visible rows, and only their values and formats: a "
+        "formula is pasted as its value.",
+    ),
     "COPY-HIDDEN-NO-FILTER": (
         "verified",
         "Copying a range with hidden rows on a sheet that is not filtered copies the hidden rows too.",

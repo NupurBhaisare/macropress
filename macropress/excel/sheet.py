@@ -5,6 +5,7 @@ import re
 from ..errors import VBANotImplemented, VBARuntimeError
 from ..numfmt import after_entry, shown
 from ..values import (
+    NOTHING,
     VBAObject,
     default_value,
     format_double,
@@ -15,7 +16,7 @@ from .addresses import _COLS, col_letters, col_num, parse_area
 from .constants import MAX_COL, MAX_ROW, PENDING
 from .looks import SheetLooks, Tab
 from .protection import ALLOW, Password, ProtectionObject, SheetProtection, check_password
-from .range import Range
+from .range import Range, several
 from .sorting import SortObject
 from .storage import NORMAL, Cell
 
@@ -52,8 +53,9 @@ class Sheet(VBAObject):
         self.hidden_cols = set()
         self.merged = []  # [(r1, c1, r2, c2)]
         self.autofilter = None
-        self.sel = (1, 1, 1, 1)
+        self.sel = [(1, 1, 1, 1)]  # the areas selected
         self.active_cell = (1, 1)
+        self.peak = None  # [r1, c1, r2, c2] of what was in use and was cleared since the used range was settled
         self.dimension = None  # (r2, c2) from the file
         self.changed = False
         self.spills = {}  # (r, c) of a dynamic-array formula -> the rectangle it fills
@@ -167,6 +169,8 @@ class Sheet(VBAObject):
 
     def _setcol_style(self, c, style):
         numfmt, locked = style
+        if style == NORMAL and (c in self.col_formats or c in self.col_unlocked):
+            self.left(c=c)
         if numfmt is None:
             self.col_formats.pop(c, None)
         else:
@@ -181,8 +185,8 @@ class Sheet(VBAObject):
         """Keep the cell, or no record of it when it is empty and formatted as its row or column is anyway."""
         if value is None and formula is None and (numfmt, locked) == self.inherited(r, c):
             row = self.rows.get(r)
-            if row is not None:
-                row.pop(c, None)
+            if row is not None and row.pop(c, None) is not None:
+                self.left(r, c)
                 if not row:
                     del self.rows[r]
         else:
@@ -220,6 +224,7 @@ class Sheet(VBAObject):
         if c1 == 1 and c2 == MAX_COL:
             for r in [r for r in self.row_formats if r1 <= r <= r2]:
                 del self.row_formats[r]
+                self.left(r=r)
                 self.row_unlocked.discard(r)
         if r1 == 1 and r2 == MAX_ROW:
             for c in {c for c in (*self.col_formats, *self.col_unlocked) if c1 <= c <= c2}:
@@ -286,6 +291,10 @@ class Sheet(VBAObject):
                 self.rows.setdefault(r, {})[c] = Cell(None, None, *style)
 
     def _restyle_sheet(self, change):
+        styled = {*self.col_formats, *self.col_unlocked}
+        if styled:
+            self.left(c=min(styled))
+            self.left(c=max(styled))
         for row in self.rows.values():
             for cell in row.values():
                 cell.numfmt, cell.locked = self._changed(cell.style, change)
@@ -411,7 +420,7 @@ class Sheet(VBAObject):
             return
         if shown:
             rows = [r for r in self.hidden_rows if r1 <= r <= r2]
-            self.hidden_rows.difference_update(rows)
+            self.show_again(rows)
             self.manual_hidden.difference_update(rows)
         else:
             rows = range(r1, r2 + 1)
@@ -579,18 +588,25 @@ class Sheet(VBAObject):
                 book.selected.remove(self)
 
     def get_range(self, cell1, cell2=None):
+        """Range(cell1) or Range(cell1, cell2): the rectangle from one to the other, by the first area of each where
+        either has several; a range of several areas on its own is error 1004 (recorded)."""
         if cell2 is None:
             if isinstance(cell1, Range):
+                if len(cell1.areas) > 1:
+                    raise VBARuntimeError(1004, "Method 'Range' of object '_Worksheet' failed")
                 return Range(cell1.sheet, *cell1.rect)
             return self.range_from_text(to_str(cell1))
         a = cell1 if isinstance(cell1, Range) else self.range_from_text(to_str(cell1))
         b = cell2 if isinstance(cell2, Range) else self.range_from_text(to_str(cell2))
         if a.sheet is not b.sheet or a.sheet is not self:
             raise VBARuntimeError(1004, "Method 'Range' of object '_Worksheet' failed")
-        return Range(self, min(a.r1, b.r1), min(a.c1, b.c1), max(a.r2, b.r2), max(a.c2, b.c2))
+        (ar1, ac1, ar2, ac2), (br1, bc1, br2, bc2) = a.areas[0], b.areas[0]
+        return Range(self, min(ar1, br1), min(ac1, bc1), max(ar2, br2), max(ac2, bc2))
 
     def range_from_text(self, text):
         t = text.strip()
+        if "," in t:
+            return self._areas_from_text(t)
         sheet = self
         if "!" in t:
             sname, t = t.rsplit("!", 1)
@@ -617,6 +633,24 @@ class Sheet(VBAObject):
                 ref = ref[1:]
             return self.range_from_text(ref)
         raise VBARuntimeError(1004, f"Method 'Range' of object '_Global' failed ({text!r})")
+
+    def _areas_from_text(self, text):
+        """Range("A1:B2,D4"): its areas as written, in order, none joined (recorded); a space may follow a comma. The
+        sheet named before an area must be this one, or the same for all: two sheets are error 1004 (recorded)."""
+        if len(text) > 255:
+            raise VBANotImplemented("a range written in more than 255 characters")
+        parts = [part.lstrip() for part in text.split(",")]
+        if any(not part or part != part.rstrip() or "'" in part or "[" in part for part in parts):
+            raise VBANotImplemented(f"the range {text!r}")
+        found = [self.range_from_text(part) for part in parts]
+        named = {r.sheet for part, r in zip(parts, found, strict=True) if "!" in part}
+        if len({r.sheet for r in found}) > 1:
+            if len(named) > 1:
+                raise VBARuntimeError(1004, f"Method 'Range' of object '_Worksheet' failed ({text!r})")
+            raise VBANotImplemented(f"the range {text!r}, an area of another sheet named before one of this one")
+        if any(len(r.areas) > 1 for r in found):
+            raise VBANotImplemented(f"the range {text!r}: a name for several areas within it")
+        return several(found[0].sheet, [r.rect for r in found])
 
     def table_range(self, tbl, spec):
         sheet = self.book.find_sheet(tbl.sheet)
@@ -690,7 +724,9 @@ class Sheet(VBAObject):
         if destination is None:
             if self is not self.book.active:
                 raise VBARuntimeError(1004, "Paste method of Worksheet class failed")
-            destination = Range(self, *self.sel)
+            if len(self.sel) > 1:
+                raise VBANotImplemented("Worksheet.Paste into a selection of several areas")
+            destination = Range(self, *self.sel[0])
         elif not isinstance(destination, Range):
             raise VBARuntimeError(424, "Object required")
         if clip.cut:
@@ -700,15 +736,16 @@ class Sheet(VBAObject):
             app.clipboard = None
             if destination.sheet is self.book.active:
                 h, w = clip.rows[-1] - clip.rows[0], clip.c2 - clip.c1
-                destination.sheet.sel = (destination.r1, destination.c1, destination.r1 + h, destination.c1 + w)
+                destination.sheet.sel = [(destination.r1, destination.c1, destination.r1 + h, destination.c1 + w)]
                 destination.sheet.active_cell = (destination.r1, destination.c1)
             return True
         destination._paste(clip, "all", True)
         return True
 
-    def get_usedrange(self):
+    def used_area(self):
         """The cells in use, as Excel counts them: also those, and the rows, formatted by statements passed over
-        (--skip-appearance), the rows given a height, and the rows hidden (recorded; not the columns hidden)."""
+        (--skip-appearance), the rows given a height, and the rows hidden (recorded; not the columns hidden). None for
+        a sheet with nothing in use."""
         if self.looks.unsure:
             raise VBANotImplemented(
                 f"the used range of {self.name}, once formatting passed over (--skip-appearance) was cleared or moved"
@@ -716,13 +753,66 @@ class Sheet(VBAObject):
         rows, cols = self.looks.used()
         if self.hidden_rows:
             rows += [min(self.hidden_rows), max(self.hidden_rows)]
-        b = self.used_bounds(rows, cols)
+        return self.used_bounds(rows, cols)
+
+    def get_usedrange(self):
+        """The cells in use (see used_area); reading it settles where the last cell is (see last_cell)."""
+        b = self.used_area()
+        self.peak = None
         if b is None:
             return Range(self, 1, 1, 1, 1)
         return Range(self, *b)
 
+    def left(self, r=None, c=None):
+        """A row, column or cell that was in use is no longer: Excel's last cell stays there until the used range is
+        settled (recorded), so it is kept in self.peak."""
+        p = self.peak or [None] * 4
+        for i, v in ((0, r), (1, c)):
+            if v is not None:
+                p[i] = v if p[i] is None else min(p[i], v)
+                p[i + 2] = v if p[i + 2] is None else max(p[i + 2], v)
+        self.peak = p
+
+    def show_again(self, rows):
+        """Show hidden rows again: they were in use (see used_area)."""
+        rows = [r for r in rows if r in self.hidden_rows]
+        if rows:
+            self.left(r=min(rows))
+            self.left(r=max(rows))
+            self.hidden_rows.difference_update(rows)
+
+    def stale_area(self):
+        """The cells Excel takes as in use while the used range is not settled: what is in use now, and what was and
+        has been cleared since (see left). None for none."""
+        b, p = self.used_area(), self.peak
+        if p is None:
+            return b
+        r1, c1, r2, c2 = b or (None, None, None, None)
+        pick = (min, min, max, max)
+        out = [f(x, y) if x is not None and y is not None else x if x is not None else y
+               for f, x, y in zip(pick, (r1, c1, r2, c2), p, strict=True)]  # fmt: skip
+        return tuple(v if v is not None else 1 for v in out)
+
+    def last_cell(self):
+        """SpecialCells(xlCellTypeLastCell): the last row and the last column in use, each on its own (data in E5 and G2
+        make it G5). They stay where they were when what was there is cleared, until the used range is settled by
+        reading UsedRange; on a hidden row, it is the row above (recorded, from row 12 to 11)."""
+        b = self.stale_area()
+        r, c = (b[2], b[3]) if b is not None else (1, 1)
+        if c in self.hidden_cols:
+            raise VBANotImplemented("the last cell, where its column is hidden (unverified)")
+        if r in self.hidden_rows:
+            if r == 1 or r - 1 in self.hidden_rows:
+                raise VBANotImplemented("the last cell, where its row and the row above are hidden (unverified)")
+            r -= 1
+        return r, c
+
     def get_tab(self):
         return Tab(self)
+
+    def get_autofilter(self):
+        """Worksheet.AutoFilter: the sheet's filter, Nothing where it has none."""
+        return AutoFilter(self) if self.autofilter is not None else NOTHING
 
     def get_autofiltermode(self):
         return self.autofilter is not None
@@ -741,15 +831,13 @@ class Sheet(VBAObject):
             raise VBARuntimeError(1004, "ShowAllData method of Worksheet class failed")
         af = self.autofilter
         af.criteria = {}
-        for r in range(af.r1 + 1, af.r2 + 1):
-            self.hidden_rows.discard(r)
+        self.show_again(range(af.r1 + 1, af.r2 + 1))
         self.changed = True
         self.book.rows_shown_changed(self)
 
     def remove_autofilter(self):
         af = self.autofilter
-        for r in range(af.r1 + 1, af.r2 + 1):
-            self.hidden_rows.discard(r)
+        self.show_again(range(af.r1 + 1, af.r2 + 1))
         self.autofilter = None
         self.changed = True
         self.book.rows_shown_changed(self)
@@ -767,3 +855,19 @@ class Sheet(VBAObject):
         if self._sort is None:
             self._sort = SortObject(self)
         return self._sort
+
+
+class AutoFilter(VBAObject):
+    """Worksheet.AutoFilter: the range the filter covers, and whether it hides anything; nothing else of it is
+    modelled."""
+
+    vba_type_name = "AutoFilter"
+
+    def __init__(self, sheet):
+        self.sheet = sheet
+
+    def get_range(self):
+        return Range(self.sheet, *self.sheet.autofilter.rect)
+
+    def get_filtermode(self):
+        return self.sheet.in_filter_mode()

@@ -137,13 +137,14 @@ def count(app, kind):
 def formatted(rng, kind, changes_text):
     """What formatting a range leaves that a macro sees: error 1004 on a protected sheet that does not allow it, the
     cells counted in the used range, and, if the change is one that moves text about, the text numbers show there not
-    known."""
+    known. Each area of a range of several counts."""
     rng._single_sheet_target("Formatting")
     sheet = rng.sheet
     sheet.guard("format")
-    sheet.looks.formatted(*rng.rect)
-    if changes_text:
-        sheet.looks.restyle(*rng.rect)
+    for area in rng.areas:
+        sheet.looks.formatted(*area)
+        if changes_text:
+            sheet.looks.restyle(*area)
     count(rng.app, kind)
 
 

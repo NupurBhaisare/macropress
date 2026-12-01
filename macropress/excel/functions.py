@@ -56,6 +56,22 @@ class WorksheetFunctionError(VBARuntimeError):
 # ---------------------------------------------------------------------------
 
 
+# Functions that read a range of several areas as its areas given one after another: SUM of A1:A2 and C3 is
+# SUM(A1:A2, C3) (recorded, TAreas ma_funcs). Elsewhere such a range is not modelled.
+_ALL_AREAS = {"SUM", "COUNT", "COUNTA", "AVERAGE", "MAX", "MIN"}
+
+
+def _areas_apart(fname, args, holder, name):
+    if not any(isinstance(a, Range) and len(a.areas) > 1 for a in args):
+        return args
+    if fname not in _ALL_AREAS:
+        raise VBANotImplemented(f"{holder}.{name} given a range of several areas")
+    out = []
+    for a in args:
+        out += [Range(a.sheet, *area) for area in a.areas] if isinstance(a, Range) else [a]
+    return out
+
+
 class WorksheetFunction(VBAObject):
     vba_type_name = "WorksheetFunction"
 
@@ -97,6 +113,7 @@ class WorksheetFunction(VBAObject):
             raise VBANotImplemented(f"{holder}.{name} given named arguments")
         while args and args[-1] is None:  # optional arguments left out at the end
             args.pop()
+        args = _areas_apart(fname, args, holder, name)
         fewest, most, step, _wants = fx._ARGUMENTS.get(fname, (None, None, 1, ""))
         if fewest is None:
             raise VBANotImplemented(f"{holder}.{name}: how many arguments Excel takes is not known")

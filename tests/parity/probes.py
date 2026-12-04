@@ -2968,6 +2968,105 @@ SHEETS += [("Area11", [10] * 4, [[(d("2024-01-05"), "date"), (1250, "money"), 5]
            ("Area15", [8] * 3, []), ("Area16", [8, 12, 12, 12, 8, 8], FILTER_ROWS)]
 SHEETS += [("Spec9", [8] * 5, [[r * 5 + c for c in range(1, 6)] for r in range(6)]), ("Spec10", [8], []),
            ("Spec11", [8] * 5, [[r * 5 + c for c in range(1, 6)] for r in range(6)]), ("Spec12", [8] * 10, [[1, 2, 3], [4, 5, 6], [7, 8, 9]])]
+# ---------------------------------------------------------------------------------------------------------- collections
+# VBA's own Collection; CollData holds the cells its tests read
+MODULE_HEADERS["TColl"] = '''
+Function CollItems(ByVal c As Collection) As String
+    Dim x As Variant, s As String
+    For Each x In c
+        If IsObject(x) Then
+            s = s & "Obj:" & TypeName(x) & ";"
+        Else
+            s = s & Show(x) & ";"
+        End If
+    Next x
+    CollItems = s
+End Function
+
+Function Tens(ByVal n As Long) As Collection
+    Dim c As New Collection, i As Long
+    For i = 1 To n
+        c.Add i * 10
+    Next i
+    Set Tens = c
+End Function
+'''
+
+
+def told(statement):
+    """A statement, then the error it raised: its number and description."""
+    return ["Err.Clear", statement, 'X: Err.Number & "|" & Err.Description', "Err.Clear"]
+
+
+T("TColl", "co_basic", "Set c = New Collection", 'c.Add "a"', 'c.Add "b", "kb"', 'c.Add 3, "k3"', "N: c.Count", "V: c(1)", "V: c.Item(2)",
+  'V: c("kb")', 'V: c("KB")', 'V: c.Item("K3")', 'E: x = c("nope")', "E: x = c(0)", "E: x = c(4)", 'E: c.Add "dup", "KB"', "N: c.Count",
+  "S: TypeName(c)", "S: CollItems(c)")
+T("TColl", "co_errors", "Set c = New Collection", 'c.Add 1, "a"', *told('c.Add 2, "A"'), *told('x = c("zz")'), *told("x = c(5)"),
+  *told("x = c"), *told("c(1) = 5"), *told("c.Add 3, 5"), *told("c.Remove 9"), *told("c.Item(1) = 5"), "N: c.Count", "V: c(1)")
+T("TColl", "co_index", "Set c = New Collection", 'c.Add "a"', 'c.Add "b"', 'c.Add "c"', 'c.Add "k", "2"', "V: c(1.5)", "V: c(2.5)",
+  "V: c(1.4)", 'V: c("2")', "x = 2", "V: c(x)", 'y = "3"', "E: z = c(y)", "V: c(CDbl(3))", "E: z = c(True)", "E: z = c(Empty)",
+  "E: z = c(Null)", "E: z = c(-1)", 'V: c(ThisWorkbook.Worksheets("CollData").Range("D2"))',
+  'V: c(ThisWorkbook.Worksheets("CollData").Range("D3"))', 'V: c(" 2")')
+T("TColl", "co_place", "Set c = New Collection", 'c.Add "a"', 'c.Add "b"', 'c.Add "c", Before:=1', 'c.Add "d", After:=3',
+  'c.Add "e", "ke", 2', 'c.Add "f", , , "ke"', "S: CollItems(c)", 'E: c.Add "g", , 0', 'E: c.Add "g", , 99', 'E: c.Add "g", , 1, 1',
+  'E: c.Add "g", , "nokey"', 'E: c.Add "g", , , "nokey"', 'E: c.Add "g", , , 0', 'c.Add "h", After:=c.Count',
+  'c.Add "i", Before:=c.Count', 'E: c.Add "j", Before:=c.Count + 1', 'E: c.Add "j", After:=c.Count + 1', 'E: c.Add "k", "KE", 1',
+  'c.Add "l", , "KE"', "S: CollItems(c)", "N: c.Count", 'c.Add "m", , , "kE"', "S: CollItems(c)")
+T("TColl", "co_remove", "Set c = New Collection", 'c.Add "a", "ka"', 'c.Add "b", "kb"', 'c.Add "c", "kc"', 'c.Add "d"', "c.Remove 2",
+  "S: CollItems(c)", 'E: c.Remove "kb"', 'c.Remove "KA"', "S: CollItems(c)", "E: c.Remove 5", "E: c.Remove 0", 'E: c.Remove "1"',
+  "E: c.Remove 1.5", "S: CollItems(c)", "c.Remove 1", "N: c.Count", "E: x = c(1)", 'c.Add "z", "ka"', 'V: c("ka")', 'E: c.Add "y", "kc"')
+# Dim As New: the variable makes a new collection whenever it is used holding none
+T("TColl", "co_new", "Dim c As New Collection", "N: c.Count", "c.Add 1", "Set c = Nothing", "N: c.Count", "V: c Is Nothing",
+  "S: TypeName(c)", "Set d = c", "d.Add 5", "N: c.Count", "Set c = Nothing", "N: d.Count", "N: c.Count", "V: d Is c",
+  "Dim e As Collection", "E: e.Add 1", "V: e Is Nothing", "Set e = New Collection", "N: e.Count", "Set e = d", "N: e.Count",
+  "S: TypeName(e)")
+# what a collection keeps: a Range itself, a value as it was, an array as it was when added
+T("TColl", "co_value", ws_("CollData"), "Set c = New Collection", 'c.Add ws.Range("B1")', 'c.Add ws.Range("B1").Value',
+  'ws.Range("B1").Value = 99', "V: c(1)", "V: c(2)", "S: TypeName(c(1))", "S: c(1).Address", "a = Array(1, 2, 3)", "c.Add a", "a(0) = 9",
+  "V: c(3)(0)", "S: TypeName(c(3))", "Set inner = New Collection", 'inner.Add "x"', "c.Add inner", "V: c(4)(1)", 'inner.Add "y"',
+  "N: c(4).Count", "E: c(3)(0) = 7", "V: c(3)(0)", "V: c(1) + 1", "x = c(3)", "x(1) = 8", "V: c(3)(1)", "S: CollItems(c)",
+  "c(1).Value = 5", 'V: ws.Range("B1").Value')
+T("TColl", "co_keys", ws_("CollData"), "Set c = New Collection", 'E: c.Add "a", 5', 'E: c.Add "b", 5.5', 'E: c.Add "c", True',
+  'E: c.Add "d", Empty', 'E: c.Add "e", Null', 'E: c.Add "f", ws.Range("D1")', 'E: c.Add "g", ws.Range("D2")', 'E: c.Add "h", ""',
+  "N: c.Count", "S: CollItems(c)", 'V: c("key1")', 'V: c("2")', 'V: c("5")', 'V: c("")', 'E: c.Add "i", "x" & 5')
+# the usual way to a list without repeats: add each value under its own text, and let a repeat fail
+T("TColl", "co_unique", ws_("CollData"), "Set c = New Collection", "For r = 1 To 11",
+  "c.Add ws.Cells(r, 3).Value, CStr(ws.Cells(r, 3).Value)", "Next r", "N: c.Count", "S: CollItems(c)", 'V: c("APPLE")', 'V: c("É")')
+# For Each over a collection that the loop changes
+T("TColl", "co_each", "Set c = Tens(5)", 's = ""', "For Each x In c", 's = s & x & ","', "If x = 20 Then c.Remove 2", "Next", "S: s",
+  "N: c.Count", "Set c = Tens(5)", 's = ""', "For Each x In c", 's = s & x & ","', "If x = 20 Then c.Remove 4", "Next", "S: s",
+  "Set c = Tens(5)", 's = ""', "For Each x In c", 's = s & x & ","', "If x = 50 Then c.Add 60", "If x = 30 Then c.Add 5, Before:=1",
+  "Next", "S: s", "S: CollItems(c)", "Set c = Tens(5)", 's = ""', "For Each x In c", 's = s & x & ","', "If x = 30 Then c.Remove 1",
+  "Next", "S: s", "Set c = Tens(3)", 's = ""', "For Each x In c", 's = s & x & ","', "c.Remove 1", "Next", "S: s", "N: c.Count",
+  "Set c = New Collection", 's = "none"', "For Each x In c", "s = s & x", "Next", "S: s")
+T("TColl", "co_misc", ws_("CollData"), "Set c = New Collection", "c.Add 1", "N: VarType(c)", "V: IsObject(c)", "E: x = c", "Set d = c",
+  "V: d Is c", "Set c = New Collection", "V: d Is c", "N: d.Count", "With d", ".Add 2", "N: .Count", "End With", "E: d(1) = 5",
+  "V: d(1)", "S: TypeName(d(1))", "d.Add CLng(7)", "S: TypeName(d(3))", "d.Add 2.5", "S: TypeName(d(4))",
+  'd.Add ws.Range("D1:D3")', "S: TypeName(d(5))", 's = ""', "For Each x In d", 's = s & TypeName(x) & ";"', "Next", "S: s",
+  "S: CollItems(d)")
+# an empty collection, never filled and emptied
+T("TColl", "co_empty", "Set c = New Collection", "E: x = c(1)", "E: x = c(0)", "E: x = c(2)", 'E: x = c("k")', "E: c.Remove 1",
+  'E: c.Remove "k"', "c.Add 5", "c.Remove 1", "E: x = c(0)", "E: x = c(2)", "E: c.Remove 1", "E: c.Add 6, , 1", "N: c.Count",
+  "Set c = New Collection", "E: c.Add 7, , , 1", "N: c.Count")
+# For Each over a collection that the loop adds to: right after the item it is on, at the end, and further on
+T("TColl", "co_each2", "Set c = Tens(5)", 's = ""', "For Each x In c", 's = s & x & ","', "If x = 20 Then c.Add 25, After:=2", "Next",
+  "S: s", "Set c = Tens(3)", 's = ""', "For Each x In c", 's = s & x & ","', "If x = 10 Then c.Add 40", "Next", "S: s",
+  "Set c = Tens(5)", 's = ""', "For Each x In c", 's = s & x & ","', "If x = 20 Then c.Add 35, After:=3", "Next", "S: s")
+# which keys are one: punctuation, letters that may stand for two, accents, and each letter against its capital
+FOLD_PAIRS = [('"co-op"', '"coop"'), ('"O\'Brien"', '"OBrien"'), ('"a.b"', '"ab"'), ("ChrW(230)", '"ae"'), ("ChrW(223)", '"ss"'),
+              ("ChrW(254)", '"th"'), ('"a"', "ChrW(224)")]
+T("TColl", "co_fold", *[x for a, b in FOLD_PAIRS for x in ("Set c = New Collection", f"c.Add 1, {a}", f"E: c.Add 2, {b}")],
+  *[x for lo, hi in ((65, 90), (192, 222)) for x in (
+      's = ""', f"For i = {lo} To {hi}", "Set c = New Collection", "c.Add 1, ChrW(i + 32)", "Err.Clear", "c.Add 2, ChrW(i)",
+      's = s & Err.Number & ","', "Next i", "S: s")])
+# a Range kept in a collection, given a value through Item and through the collection itself
+T("TColl", "co_objlet", ws_("CollData"), "Set c = New Collection", 'c.Add ws.Range("E1")', "E: c.Item(1) = 7",
+  'V: ws.Range("E1").Value', "E: c(1) = 8", 'V: ws.Range("E1").Value', "V: c(1)")
+COLL_DATA = [[None, 10, "apple", "key1"], [None, None, "Apple", 2], [None, None, "apple ", "2"]] + [
+    [None, None, v] for v in (1, "1", 1.5, True, "True", None, "é", "É")]
+
+SHEETS += [("CollData", [8] * 4, COLL_DATA)]
+
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

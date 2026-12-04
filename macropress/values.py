@@ -138,6 +138,20 @@ class VBAObject:
     def vba_index(self, args, kwargs):
         raise VBARuntimeError(438, f"{self.vba_type_name} cannot be indexed")
 
+    def vba_let_index(self, args, kwargs, value):
+        """self(args) = value: what self(args) gives takes the value as its default member (r(2) = 5)."""
+        target = self.vba_index(args, kwargs)
+        if not isinstance(target, VBAObject):
+            raise VBARuntimeError(424, "Object required")
+        target.vba_default_let(value)
+
+    def vba_let_call(self, name, args, kwargs, value):
+        """self.name(args) = value: what the member gives takes the value as its default member (ws.Cells(1, 2) = 5)."""
+        target = self.vba_member(name, args, kwargs)
+        if not isinstance(target, VBAObject):
+            raise VBARuntimeError(424, "Object required")
+        target.vba_default_let(value)
+
     def vba_iter(self):
         raise VBARuntimeError(451, f"{self.vba_type_name} is not a collection")
 

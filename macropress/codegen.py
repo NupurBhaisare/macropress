@@ -140,7 +140,7 @@ NOT_MODELLED = {
         "it runs code held in text": "Run ExecuteExcel4Macro",
         "it is not covered yet": (
             "StrConv Filter FormatCurrency FormatNumber FormatPercent FormatDateTime MonthName WeekdayName DatePart Hex "
-            "Oct ChrW AscW Atn Cos Sin Tan Pmt PPmt IPmt PV FV NPV IRR MIRR NPer Rate DDB SLN SYD Partition QBColor GoSub"
+            "Oct AscW Atn Cos Sin Tan Pmt PPmt IPmt PV FV NPV IRR MIRR NPer Rate DDB SLN SYD Partition QBColor GoSub"
         ),
     }.items()
     for name in names.split()
@@ -156,6 +156,18 @@ NOT_MODELLED_GLOBALS = {
         "ThisCell Excel4MacroSheets DialogSheets"
     ).split()
 }
+DICTIONARY = "Scripting.Dictionary is not modelled (it exists only in Excel for Windows, not recorded there yet)"
+
+
+def new_object(type_name, what):
+    """Refuse `New type_name` unless it makes a Collection, the one object of its own VBA lets a macro make."""
+    key = normalise_type(type_name)
+    if key == "dictionary":
+        raise VBANotImplemented(f"{what}: {DICTIONARY}")
+    if key != "collection":
+        raise VBANotImplemented(what)
+
+
 # The libraries VBA's own functions can be named with: VBA.Left, Strings.Trim, DateTime.Now.
 VBA_LIBRARIES = {"vba", "strings", "datetime", "conversion", "information", "interaction", "math", "financial"}
 
@@ -400,9 +412,12 @@ class Conversion:
             for lo, hi in decl.bounds:
                 lo_v = const_value(lo, consts, self, module) if lo is not None else base
                 bounds.append((int(lo_v), int(const_value(hi, consts, self, module))))
-        if decl.is_new:
-            raise VBANotImplemented(f"'Dim {decl.name} As New {decl.type_name}'")
         t = (decl.name, bounds, decl.dynamic, self.type_name(decl.type_name, decl.name))
+        if decl.is_new:
+            new_object(decl.type_name, f"'Dim {decl.name} As New {decl.type_name}'")
+            if bounds is not None or decl.dynamic:
+                raise VBANotImplemented(f"'Dim {decl.name}() As New {decl.type_name}': an array of new objects")
+            return t + (static, True)
         return t + (True,) if static else t
 
     def module_consts(self, module):
@@ -872,7 +887,8 @@ class ProcGen:
         if isinstance(e, n.Paren):
             return f"rt.val({self.ex(e.expr)})"
         if isinstance(e, n.New):
-            raise VBANotImplemented(f"'New {e.type_name}'")
+            new_object(e.type_name, f"'New {e.type_name}'")
+            return f"rt.new({e.type_name!r})"
         raise VBANotImplemented(f"expression {type(e).__name__}")
 
     def call_expr(self, e):
@@ -894,6 +910,9 @@ class ProcGen:
                 return f"rt.{CANONICAL.get(key, func.name)}({', '.join(args)})"
             if key in GLOBAL_MEMBERS:
                 return f"{self.global_ref(func.name)}({self.args(e.args)})"
+            if key == "createobject" and e.args and isinstance(e.args[0].expr, n.Literal):
+                if str(e.args[0].expr.value).lower() == "scripting.dictionary":
+                    raise VBANotImplemented(f"{self.proc.name}: {DICTIONARY}")
             raise _undefined(self.proc, func.name)
         if isinstance(func, n.Member):
             module, src = self.qualified_proc(func)
@@ -987,6 +1006,11 @@ class ProcGen:
                 if self.is_array(func.name):
                     return f"{self.var_ref(func.name)[0]}[{self.args(t.args)}] = {value}"
                 return f"rt.let_index({self.var_ref(func.name)[0]}, ({self.args(t.args)},), {value})"
+            if isinstance(func, n.Call):  # into what a call gave: c(3)(0) = 7, a(1)(2) = 7
+                return f"rt.let_index({self.ex(func)}, ({self.args(t.args)},), {value})"
+            if isinstance(func, n.Member) and self.qualified_proc(func)[1] is None and not self.library_function(func):
+                a = self.args(t.args)
+                return f"rt.let_call({self.ex(func.obj)}, {func.name!r}, {a + ', ' if a else ''}_value={value})"
             return f"rt.let({self.ex(t)}, {value})"
         if isinstance(t, n.Member):
             obj = self.ex(t.obj)
@@ -1289,7 +1313,7 @@ class ProcGen:
         if op == "each_init":
             if not self.is_var(ins.b.var.name):
                 self.locals.add(ins.b.var.name.lower())
-            return [f"st[{ins.a}] = [rt.each({self.ex(ins.b.collection)}), 0]", nxt]
+            return [f"st[{ins.a}] = rt.each({self.ex(ins.b.collection)})", nxt]
         if op == "each_next":
             scope = self.var_ref(ins.b.var.name)[1]
             return [

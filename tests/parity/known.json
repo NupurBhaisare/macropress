@@ -88,6 +88,14 @@
     "T_vb_eval2": {
      "4": "[Integer:3]"
     },
+    "T_co_each": {
+     "5": "[Integer:5;Integer:10;Integer:20;Integer:30;Integer:40;Integer:50;Integer:60;]"
+    },
+    "T_co_misc": {
+     "11": "[Integer]",
+     "14": "[Integer;Integer;Integer;Double;Range;]",
+     "15": "[Integer:1;Integer:2;Integer:7;Double:2.5;Obj:Range;]"
+    },
     "T_cut_refs": {
      "8": "[Integer:0]"
     },
@@ -304,7 +312,7 @@
      "2": 1004.0,
      "4": 1004.0,
      "5": "[Out]",
-     "6": "[Integer:286]"
+     "6": "[Integer:287]"
     }
    }
   },
@@ -357,6 +365,16 @@
   {
    "why": "TypeName of an array. Excel for Mac names a Variant array V() and a Double one D(); VBA on Windows, and MacroPress, Variant() and Double().",
    "tests": {
+    "T_ma_values": {
+     "2": "[Variant()]",
+     "10": "[Variant()]"
+    },
+    "T_ma_formula": {
+     "12": "[Variant()]"
+    },
+    "T_co_value": {
+     "6": "[Variant()]"
+    },
     "T_vb_args3": {
      "1": "[Variant()]",
      "2": "[Variant()]"
@@ -374,13 +392,6 @@
      "6": "[Variant()]",
      "7": "[Double()]",
      "11": "[Variant()]"
-    },
-    "T_ma_values": {
-     "2": "[Variant()]",
-     "10": "[Variant()]"
-    },
-    "T_ma_formula": {
-     "12": "[Variant()]"
     }
    }
   }

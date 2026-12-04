@@ -20,6 +20,7 @@ import time as _time
 
 from . import builtins as _builtins, snapshot as _snapshot, values as _values
 from .builtins import BUILTINS, VB_CONSTANTS, DebugObject, ErrObject
+from .collection import Collection
 from .errors import VBACompileError, VBAEnd, VBAError, VBANotImplemented, VBARuntimeError, VBATimeout
 from .excel import XL_CONSTANTS, Application
 from .ledger import Ledger
@@ -217,6 +218,14 @@ def let(target, value):
     o.vba_default_let(raw(value))
 
 
+def let_call(obj, name, *args, _value, **kwargs):
+    """obj.Name(args) = value, which the object answers: ws.Cells(1, 2) = 5, c.Item(1) = 5."""
+    o = raw(obj)
+    if not isinstance(o, VBAObject):
+        member_value(o, name, [], {})  # Nothing: error 91; a value: 424
+    o.vba_let_call(name, [raw(a) for a in args], _kw(kwargs), raw(_value))
+
+
 def mid_statement(text, start, length, new):
     """What Mid(text, start, length) = new leaves in the variable: `new` written over part of the text, as far as
     the length asked for, the new text and the old one's end all allow."""
@@ -236,8 +245,7 @@ def let_index(holder, key, value):
         return
     if isinstance(x, VBAObject):
         keys = key if isinstance(key, tuple) else (key,)
-        target = x.vba_index([raw(k) for k in keys], {})
-        let(target, value)
+        x.vba_let_index([raw(k) for k in keys], {}, raw(value))
         return
     raise VBARuntimeError(13, "Type mismatch")
 
@@ -258,12 +266,40 @@ class Var:
         self.value = coerce(value, self.type_name)
 
 
+class NewVar(Var):
+    """Dim c As New Collection: used while it holds no object, the variable makes a new one first. So c Is Nothing
+    is never True, and c.Count after Set c = Nothing is 0 (TColl co_new)."""
+
+    __slots__ = ("_object",)
+
+    def __init__(self, type_name):
+        super().__init__(NOTHING, type_name)
+
+    @property
+    def value(self):
+        if self._object is NOTHING:
+            self._object = raw(new(self.type_name))
+        return self._object
+
+    @value.setter
+    def value(self, x):
+        self._object = x
+
+
+def new(type_name):
+    """New Collection: of the objects New can make, the one modelled (codegen refuses the others)."""
+    return Obj(Collection())
+
+
 def _new_var(decl):
-    name, bounds, dynamic, type_name = decl
+    """A variable as its declaration tuple describes it: (name, bounds, dynamic, type, Static, As New)."""
+    name, bounds, dynamic, type_name, *flags = decl
     if bounds is not None:
         return Var(VBAArray([tuple(b) for b in bounds], type_name), "array")
     if dynamic:
         return Var(VBAArray(None, type_name), "array")
+    if flags[1:] and flags[1]:
+        return NewVar(type_name)
     return Var(default_for_type(type_name), type_name)
 
 
@@ -335,10 +371,10 @@ class Frame(_Scope):
             if len(d) > 4 and d[4]:  # Static: one variable for every call
                 skey = (module._name.lower(), proc.lower(), key)
                 if skey not in ctx.statics:
-                    ctx.statics[skey] = _new_var(d[:4])
+                    ctx.statics[skey] = _new_var(d)
                 self._vars[key] = ctx.statics[skey]
             else:
-                self._vars[key] = _new_var(d[:4])
+                self._vars[key] = _new_var(d)
 
     def _find(self, key):
         if key in self._vars:
@@ -583,11 +619,14 @@ def for_test(counter, end, step):
 
 
 def each(collection):
+    """What For Each goes through: an array's elements, or an object's items. A Collection gives its items one at a
+    time, so that the loop meets the changes it makes (Collection.vba_iter)."""
     x = raw(collection)
     if isinstance(x, VBAArray):
-        return [wrap(i) for i in x.iter_all()]
+        return iter([wrap(i) for i in x.iter_all()])
     if isinstance(x, VBAObject):
-        return [wrap(i) for i in x.vba_iter()]
+        items = x.vba_iter()
+        return iter([wrap(i) for i in items]) if isinstance(items, list) else map(wrap, items)
     raise VBARuntimeError(424, "Object required")
 
 
@@ -748,13 +787,15 @@ def for_next(scope, name, state, key):
     scope[name] = add(scope[name], state[key][1])
 
 
+_DONE = object()
+
+
 def each_next(scope, name, state, key):
     tick()
-    items, i = state[key]
-    if i >= len(items):
+    item = next(state[key], _DONE)
+    if item is _DONE:
         return False
-    state[key][1] = i + 1
-    assign_each(scope, name, items[i])
+    assign_each(scope, name, item)
     return True
 
 

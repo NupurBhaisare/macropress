@@ -28,15 +28,24 @@ differs from Excel, a run that meets the difference says so in its report, under
   with error 6
 - Sheet and `ThisWorkbook` modules: a sheet module's unqualified `Range` is its own sheet, `Me`, and code names
   (`Sheet1.Range("A1")`)
+- `Collection`, made by `New Collection` or `Dim c As New Collection` (which makes a new one whenever it is used
+  holding none, so `c Is Nothing` is never true): `Add` with a key and `Before` or `After`, `Item`, `Remove`, `Count`
+  and `For Each`, with VBA's error numbers: 457 for a key used twice, 5 for a key not there or any item of an empty
+  collection, 9 for a number out of range, 13 for a key that is not text. Keys compare without regard to case, and
+  `ß` as `ss`; a number with a fraction rounds to even. An array is kept as it was added, a `Range` as the range
+  itself. `For Each` takes the item it goes to next before the loop's body runs, so an item added right after the
+  one it is on is passed over. A key with characters beyond ASCII and Latin-1's letters stops the run, as does a
+  `For Each` that removes the item it goes to next
 
-Not modelled: class modules (`New MyClass`), `Property` procedures, user-defined types (`Type ... End Type`),
-UserForms, calling a function that a `Declare` statement brings in from a library (the statement itself is read),
-file statements (`Open`, `Print #`, `Close`), and `GoSub`. A constant of VBA or Excel that MacroPress does not know
-(`vbSomething`, `xlSomething`) stops the conversion: it is never read as an empty variable.
+Not modelled: `Scripting.Dictionary` (it exists only in Excel for Windows, where its answers have not been recorded),
+class modules (`New MyClass`), `Property` procedures, user-defined types (`Type ... End Type`), UserForms, calling a
+function that a `Declare` statement brings in from a library (the statement itself is read), file statements (`Open`,
+`Print #`, `Close`), and `GoSub`. A constant of VBA or Excel that MacroPress does not know (`vbSomething`,
+`xlSomething`) stops the conversion: it is never read as an empty variable.
 
 ## VBA functions
 
-Abs, Array, Asc, CBool, CByte, CCur, CDate, CDbl, CDec, CInt, CLng, CSng, CStr, CVErr, CVar, Choose, Chr, Date,
+Abs, Array, Asc, CBool, CByte, CCur, CDate, CDbl, CDec, CInt, CLng, CSng, CStr, CVErr, CVar, Choose, Chr, ChrW, Date,
 DateAdd, DateDiff, DateSerial, DateValue, Day, DoEvents, Exp, Fix, Format, Hour, IIf, InStr, InStrRev, InputBox, Int,
 IsArray, IsDate, IsEmpty, IsError, IsMissing, IsNull, IsNumeric, IsObject, Join, LBound, LCase, LTrim, Left, Len, Log,
 Mid, Minute, Month, MsgBox, Now, RGB, RTrim, Replace, Right, Round, Second, Sgn, Space, Split, Sqr, Str, StrComp,

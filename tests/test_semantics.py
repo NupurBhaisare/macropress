@@ -291,6 +291,28 @@ class Values(Runner):
             self.prints("x = 1E+308 * 10")
         self.assertEqual(ctx.exception.number, 6)
 
+    def test_a_collection_answers_as_excel_does(self):
+        body = (
+            "Dim c As New Collection\nOn Error Resume Next\n"
+            'c.Add "a", "kA"\nc.Add "b"\nc.Add "z", Before:=1\nc.Add "e", "KA"\nDebug.Print Err.Number, c.Count, c("KA"), c(3)\n'
+            'Err.Clear\nx = c("nope")\nDebug.Print Err.Number\nErr.Clear\nx = c(9)\nDebug.Print Err.Number\n'
+            "arr = Array(1, 2)\nc.Add arr\narr(0) = 9\nc(4)(1) = 7\nDebug.Print c(4)(0), c(4)(1)\n"
+            's = ""\nFor Each x In c\nIf IsArray(x) Then s = s & "array" Else s = s & x\nIf x = "z" Then c.Remove 1\nNext\n'
+            "Set c = Nothing\nDebug.Print s, c.Count, c Is Nothing"
+        )
+        # keys without regard to case, 457 for one used twice, 5 for one not there, 9 for a number out of range; an
+        # array is kept as it was added; For Each goes on past the item it removes; As New makes a collection again
+        self.assertEqual(self.prints(body), ["457 3 a b", "5", "9", "1 2", "zabarray 0 False"])
+        for body, why in (
+            ("Set d = New Dictionary", "only in Excel for Windows"),
+            ('Set d = CreateObject("Scripting.Dictionary")', "only in Excel for Windows"),
+            ("Set c = New Collection\nc.Add 1, ChrW(1046)", "Collection key"),
+            ("Set c = New Collection\nc.Add 1\nc.Add 2\nFor Each x In c\nc.Remove 2\nNext", "the item it goes to next"),
+            ("Dim c(2) As New Collection", "an array of new objects"),
+        ):
+            with self.subTest(body), self.assertRaisesRegex(VBANotImplemented, why):
+                self.prints("On Error Resume Next\n" + body)
+
     def test_time_passes_only_as_the_macro_waits_for_it(self):
         body = (
             "t = Timer\nn = 0\nDo While Timer < t + 1\nn = n + 1\nLoop\n"

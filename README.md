@@ -63,7 +63,7 @@ MacroPress covers macros that move and compute data. It stops, at the line and w
 - inserts or deletes rows, columns or sheets, or uses charts or pivot tables;
 - opens or saves other workbooks, reads or writes files, sends mail, or calls Windows through `Declare` or
   `CreateObject`;
-- uses class modules, UserForms or user-defined types;
+- uses `Scripting.Dictionary`, class modules, UserForms or user-defined types (VBA's own `Collection` is modelled);
 - writes text that Excel would read as a date or a time by the machine's regional settings (`"1/2"`, `"Jan 5"`).
 
 Event procedures (`Worksheet_Change`, `Workbook_Open`) do not run; the report says when a workbook has them.

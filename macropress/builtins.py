@@ -403,6 +403,15 @@ def b_chr(ctx, frame, code):
     return chr(n)
 
 
+def b_chrw(ctx, frame, code):
+    """The character of a Unicode code from 0 to 65535. Codes below 0, which VBA reads as 65536 less, and the halves
+    of a pair that VBA joins into one character past 65535 are not modelled."""
+    n = to_long(code)
+    if not 0 <= n <= 65535 or 0xD800 <= n <= 0xDFFF:
+        raise VBANotImplemented(f"ChrW({n})")
+    return chr(n)
+
+
 def b_asc(ctx, frame, s):
     text = to_str(s)
     if not text:

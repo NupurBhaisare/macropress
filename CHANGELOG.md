@@ -103,6 +103,11 @@ The first public release.
   constants and formulas by kind, blanks within the used range, the visible cells and the last cell, and gives them as
   the areas Excel makes of them. `SUM`, `COUNT`, `COUNTA`, `AVERAGE`, `MAX` and `MIN` from VBA take a range of several
   areas; `Worksheet.AutoFilter` gives its `Range`; `Formula` and `FormulaR1C1` of several cells give an array.
+- VBA's `Collection` ([roadmap](docs/roadmap.md), 3.3), recorded from Excel first (15 more tests in the parity
+  suite): `New Collection` and `Dim c As New Collection`, `Add` with a key, `Before` or `After`, `Item`, `Remove`,
+  `Count` and `For Each`, with the error numbers macros lean on to build a list without repeats. Keys compare as
+  Excel compares them, an array is kept as it was added, and `For Each` meets what the loop adds and removes as
+  Excel does. `ChrW`. `New Dictionary` and `CreateObject("Scripting.Dictionary")` stop the run saying why.
 
 ### Fixed
 

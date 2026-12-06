@@ -846,6 +846,16 @@ class ProcGen:
                 out.append(f"{a.name}={code}" if a.name else code)
         return ", ".join(out)
 
+    def columns_variable(self, args):
+        """The code of RemoveDuplicates' Columns where it is a variable as it stands, which VBA passes by reference;
+        else None."""
+        given = next((a for a in args if (a.name or "").lower() == "columns"), None)
+        if given is None and args and not args[0].name:
+            given = args[0]
+        if given is not None and isinstance(given.expr, n.Name) and self.resolve(given.expr.name) == "var":
+            return self.ex(given.expr)
+        return None
+
     def library_function(self, e):
         """VBA.Left or Strings.Trim: the VBA function named with its library, as a plain name; else None."""
         if isinstance(e, n.Member) and isinstance(e.obj, n.Name) and e.obj.name.lower() in VBA_LIBRARIES:
@@ -922,6 +932,8 @@ class ProcGen:
             if self.library_function(func) is not None:
                 return self.call_expr(n.Call(self.library_function(func), e.args))
             obj, a = self.ex(func.obj), self.args(e.args)
+            if func.name.lower() == "removeduplicates" and (columns := self.columns_variable(e.args)) is not None:
+                obj = f"rt.columns_by_reference({obj}, {columns})"
             if member_ok(func.name):
                 return f"{obj}.{func.name}({a})"
             return f"rt.member({obj}, {func.name!r}{', ' + a if a else ''})"

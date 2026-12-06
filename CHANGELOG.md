@@ -108,6 +108,9 @@ The first public release.
   `Count` and `For Each`, with the error numbers macros lean on to build a list without repeats. Keys compare as
   Excel compares them, an array is kept as it was added, and `For Each` meets what the loop adds and removes as
   Excel does. `ChrW`. `New Dictionary` and `CreateObject("Scripting.Dictionary")` stop the run saying why.
+- `Range.RemoveDuplicates` ([roadmap](docs/roadmap.md), 3.3), recorded from Excel first (9 more tests in the parity
+  suite): the columns compared, the header, which rows are the same (text without regard to case, numbers as they are
+  shown), and what moves: the rows kept move up as `Sort` moves rows, and the rest is cleared as `Clear` clears it.
 
 ### Fixed
 

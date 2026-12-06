@@ -19,7 +19,7 @@ split into eight groups. Each can be built, checked against Excel and released b
 | --- | --- | --- | --- | --- |
 | 1 | [First lines of a recorded macro](#1-the-first-lines-of-a-recorded-macro) | `.Font`, unless told to pass over it (1.1 to 1.5 are done) | nothing | small, five pieces |
 | 2 | [Worksheet functions](#2-worksheet-functions) | `TEXT` (2.1 to 2.6 are done) | nothing | large, ships in slices |
-| 3 | [Finding and collecting](#3-finding-and-collecting) | `RemoveDuplicates` (3.1, 3.2 and `Collection` are done) | nothing (a Windows recording for `Dictionary`) | medium |
+| 3 | [Finding and collecting](#3-finding-and-collecting) | `Scripting.Dictionary` (the rest is done) | nothing (a Windows recording for `Dictionary`) | medium |
 | 4 | [Numbers as text](#4-numbers-as-text) | `.Text` of a date, `Format(x, "mmm-yy")`, `TEXT()` | 1 | medium |
 | 5 | [Appearance](#5-appearance) | `Font`, `Interior`, `Borders`, `ColumnWidth`, `Merge` | 1, 4 | large |
 | 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Rows.Delete`, `Insert`, `Sheets.Add`, `Sheets.Copy` | 3 for filtered deletes, 5 for copies | very large |
@@ -345,9 +345,18 @@ even, `True` and `Empty` are numbers (error 9) and `Null` error 13; keys compare
 Latin-1's letters (`É` is `é`, `ß` is `ss`, `æ` is not `ae`, `co-op` is not `coop`); `c(1) = 5` is error 438 even
 where the item is a `Range`, while `c.Item(1) = 5` gives a `Range` item the value and is error 451 for any other;
 `For Each` takes the item it goes to next before the body runs. Left open: keys with other characters; a `For Each`
-that removes the item it goes to next; `Add` with two things wrong at once. `RemoveDuplicates` waits: Excel for Mac
-quit twice while it was being recorded, both times after calls with arguments no macro makes (columns outside the
-range, as text or repeated, `xlGuess`), so it is to be recorded alone, with nothing but the calls macros make.
+that removes the item it goes to next; `Add` with two things wrong at once.
+
+`RemoveDuplicates` done, recorded from Excel first (9 tests). What it settled: rows are the same where each column
+given is; text compares as `casefold` does (`ß` is `ss`, accents and marks count), `TRUE` as the text `TRUE`; a number
+is the same as the same value shown the same way (`5` as `0.00` and as `#,##0.00`), never as text, `0.3` not as
+`=0.1+0.2`; a blank cell as a blank alone, an error as the same error. The rows kept are written again from the top,
+formulas moved as copies, references from elsewhere left as they were (as `Sort`, not as `Delete`), and the rest of
+the range is cleared as `Clear` clears it, General and locked even in a formatted column; `Header` left out is `xlNo`.
+Excel for Mac had quit twice on earlier probes, both times after `Columns` was given an array variable as it stands
+(which VBA passes by reference) and an array of `Long`s, among calls no macro makes; with those left out it answered
+every call. Left open: the calls it quit on; hidden rows, protection, merged cells and tables; a range of one cell;
+one number in two formats not yet written out (dates, group 4); whole columns that start empty or are formatted whole.
 
 - **`Collection`** is VBA's own and can be recorded on a Mac. It counts from 1. Keys are text, compared without
   regard to case. A key used twice is error 457, a key not there error 5, an index out of range error 9: the usual

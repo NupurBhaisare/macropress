@@ -1386,6 +1386,11 @@ class Range(VBAObject):
         sort_range(self.sheet, self.rect, keys, header if header is not None else 2, matchcase, orientation)
         return True
 
+    def m_removeduplicates(self, columns=None, header=None):
+        from .duplicates import remove_duplicates  # it builds on sorting, which builds on Range
+
+        return remove_duplicates(self, columns, header)
+
     def get_specialcells(self, type=None, value=None):
         return special_cells(self, type, value)
 

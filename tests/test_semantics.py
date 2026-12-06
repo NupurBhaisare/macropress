@@ -1096,6 +1096,36 @@ class ExcelModel(Runner):
         ]
         self.assertEqual(self.prints(body), expected)
 
+    def test_remove_duplicates_as_excel_does(self):
+        body = (
+            'Range("A1").Value = "K"\nRange("A2").Value = "x"\nRange("A3").Value = "X"\nRange("A4").Value = 2\n'
+            'Range("A5").Value = 2\nRange("A5").NumberFormat = "0.00"\nRange("A6").Value = "y"\n'
+            'Range("B2:B6").Formula = "=A2"\nRange("C1").Formula = "=B6"\n'
+            'Range("A1:B6").RemoveDuplicates Columns:=1, Header:=xlYes\n'
+            'Debug.Print Range("A3").Value, Range("A4").Text, Range("A5").Value, IsEmpty(Range("A6").Value), '
+            'Range("A6").NumberFormat\nDebug.Print Range("B5").Formula, Range("C1").Formula, Range("C1").Value'
+        )
+        # text without regard to case, a number shown otherwise kept; the rows kept move up as a copy of them would,
+        # what was left cleared, and references from elsewhere stay as they were
+        self.assertEqual(self.prints(body), ["2 2.00 y True General", "=A5 =B6 0"])
+        dates = 'Range("A2").NumberFormat = "yyyy-mm-dd"\nRange("A3").NumberFormat = "d/m/yy"\n'
+        for body, why in (
+            ('v = Array(1)\nRange("A1:A3").RemoveDuplicates Columns:=v', "passed as it is"),
+            ('Dim w(0) As Long\nw(0) = 1\nRange("A1:A3").RemoveDuplicates Columns:=(w)', "a list of Variants"),
+            ('Range("A1:A3").RemoveDuplicates Columns:=1, Header:=xlGuess', "xlGuess"),
+            ('Range("A1:A3").RemoveDuplicates', "without Columns"),
+            ('Range("A1:B3").RemoveDuplicates Columns:=Array(1, 3)', "2 columns wide"),
+            ('Range("A1:B3").RemoveDuplicates Columns:=Array(2, 2)', "a column twice"),
+            ('Range("A1").RemoveDuplicates Columns:=1', "one cell"),
+            ('Range("A1:A3,C1:C3").RemoveDuplicates Columns:=1', "several areas"),
+            ('Rows(2).Hidden = True\nRange("A1:A3").RemoveDuplicates Columns:=1', "hidden rows"),
+            ('ActiveSheet.Protect\nRange("A1:A3").RemoveDuplicates Columns:=1', "protected sheet"),
+            ('Range("A1:A3").Value = ChrW(321)\nRange("A1:A3").RemoveDuplicates Columns:=1', "beyond ASCII"),
+            (dates + 'Range("A1:A3").RemoveDuplicates Columns:=1', "two formats not written out yet"),
+        ):
+            with self.subTest(body), self.assertRaisesRegex(VBANotImplemented, why):
+                self.prints('Range("A1:C3").Value = 45296\n' + body)
+
 
 class MovingFormulas(Runner):
     """A formula filled, pasted or sorted into another cell: its relative references move with it, wherever they

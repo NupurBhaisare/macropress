@@ -77,7 +77,7 @@ Some come with limits, and stop the run outside them:
 | Workbook | Activate, ActiveSheet, Name, Names, Protect, ProtectStructure, ProtectWindows, Save (the copy is saved when the run ends), Sheets, Unprotect, Worksheets |
 | Sheets, Worksheets | Count, Item, Select (selecting several sheets groups them, as in Excel) |
 | Worksheet | Activate, AutoFilter (its Range and FilterMode), AutoFilterMode, Calculate, Cells, CodeName, Columns, Evaluate, FilterMode, Index, Name (renaming a sheet updates the formulas and names that refer to it), Parent, Paste, Protect, ProtectContents, ProtectDrawingObjects, Protection (its Allow... options), ProtectionMode, ProtectScenarios, Range, Rows, Select, ShowAllData, Sort, Tab (below), Unprotect, UsedRange, Visible |
-| Range | Activate, Address, Areas, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Find, FindNext, FindPrevious (below), Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, Replace (below), Resize, Row, Rows, Select, Sort, SpecialCells (below), Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
+| Range | Activate, Address, Areas, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Find, FindNext, FindPrevious (below), Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, RemoveDuplicates (below), Replace (below), Resize, Row, Rows, Select, Sort, SpecialCells (below), Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
 | Areas | Count, Item, For Each |
 | Sort (Worksheet.Sort) | SortFields (Add, Add2, Clear, Count), SetRange, Header, MatchCase, Orientation, SortMethod, Apply |
 | Name | Name, RefersTo, RefersToRange |
@@ -86,7 +86,7 @@ Some come with limits, and stop the run outside them:
 Within those, a few cases stop the run: `PasteSpecial` with `Transpose`, `SkipBlanks` or an `Operation`; `Sort` by
 colour, with a custom order or left to right; `AutoFilter` with criteria other than values, comparisons and wildcards;
 `Address` in R1C1 style; the members of a range of several areas other than those below; and the cases of number
-formats, protection, fills, cuts and worksheet functions listed below.
+formats, protection, fills, cuts, `RemoveDuplicates` and worksheet functions listed below.
 
 ### Worksheet functions from VBA
 
@@ -244,6 +244,27 @@ shapes and comments.
   were, stop the run; so do merged cells, array formulas and spilled arrays in the range.
 - **From VBA**, `SUM`, `COUNT`, `COUNTA`, `AVERAGE`, `MAX` and `MIN` take a range of several areas as its areas given
   one after another; any other function given one stops the run.
+
+## `RemoveDuplicates`
+
+- **Which rows are the same**: those alike in every column given (`Columns:=1`, `Columns:=Array(1, 2)`, or `(v)` for
+  an array held in `v`), each column compared on its own; the first of each set is kept, and the first row is left
+  out with `Header:=xlYes` (`Header` left out is `xlNo`). Text compares without regard to case, `ß` as `ss`, with
+  accents, spaces and every mark counted (`café` is not `cafe`, `co-op` not `coop`); `TRUE` and `FALSE` as that text.
+  A number is the same as the same number shown the same way: `2` and `2.00` are two, so are `0.3` and `=0.1+0.2`,
+  while `5` shown as `0.00` and as `#,##0.00` is one; a number is never text (`1` and `"1"` are two). A blank cell is
+  the same as a blank cell alone (not `""`, `0` or `FALSE`), an error as the same error alone.
+- **What moves**: the rows kept are written again from the top of the range, values, formulas and number formats, a
+  formula as a copy of it would be (`=A7*2+F9` two rows up is `=A5*2+F7`), while references to the cells from elsewhere
+  stay as they were; the rest of the range is cleared as `Clear` clears it, General and locked even in a formatted
+  column. Cells outside the range stay. Whole columns stop at the cells in use, and the last cell stays where the
+  cleared cells were until `UsedRange` is read.
+- **What stops the run**: `Columns` left out, outside the range, given twice, or given as text, as an array of `Long`s
+  or as an array variable passed as it stands (`Columns:=v`, which VBA passes by reference: `Columns:=(v)` passes its
+  value); `Header:=xlGuess`; one cell, several areas or whole rows; a protected sheet; hidden rows or columns; merged
+  cells, tables and spilled arrays; rows formatted whole; whole columns with nothing in their first row, and columns
+  formatted whole past the cells in use; text beyond ASCII and Latin-1's letters; one number in two formats of which
+  MacroPress cannot write out both (a format of dates alone, as `yyyy-mm-dd`, is told apart from General).
 
 ## How a sheet looks (`--skip-appearance`)
 

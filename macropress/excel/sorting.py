@@ -1,6 +1,7 @@
 """Sorting a range the way Excel does: Range.Sort and the Worksheet.Sort object."""
 
 import functools
+import itertools
 
 from .. import formula as fx
 from ..errors import VBANotImplemented, VBARuntimeError
@@ -178,11 +179,19 @@ def sort_range(sheet, rect, keys, header, match_case, orientation):
         )
         records.append((key, r, cells))
     ordered = sorted(records, key=lambda rec: rec[0])  # stable, like Excel's sort
+    rewrite_rows(sheet, (r1, c1, r2, c2), rows, [(source, cells) for _, source, cells in ordered])
+
+
+def rewrite_rows(sheet, rect, rows, records):
+    """Write records, [(the row they come from, {column: Cell})], on rows in their order, in the columns of rect, and
+    leave the rows past the records empty: how Sort and RemoveDuplicates move cells. A formula moves as a copy of it
+    would, and references to the cells from elsewhere stay as they were (recorded, TRemDup3 rd_formulas)."""
+    r1, c1, r2, c2 = rect
     for r in rows:
         sheet.book.forget_formulas(sheet, r, c1, r, c2)
     moved = []
     before = {(r, c) for r in rows for c in sheet.rows.get(r, {}) if c1 <= c <= c2}
-    for target, (_, source, cells) in zip(rows, ordered, strict=False):
+    for target, (source, cells) in itertools.zip_longest(rows, records, fillvalue=(None, {})):
         row = sheet.rows.setdefault(target, {})
         for c in [c for c in row if c1 <= c <= c2]:
             del row[c]

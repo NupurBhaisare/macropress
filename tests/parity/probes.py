@@ -3067,6 +3067,71 @@ COLL_DATA = [[None, 10, "apple", "key1"], [None, None, "Apple", 2], [None, None,
 
 SHEETS += [("CollData", [8] * 4, COLL_DATA)]
 
+# ----------------------------------------------------------------------------------------------------- RemoveDuplicates
+# Range.RemoveDuplicates as macros call it (Dupes1 to Dupes6): what counts as the same, which columns, the header, what
+# moves. Excel for Mac 16.115 quit twice on earlier probes, both times after Columns was given an array variable as it
+# stands (VBA passes it by reference) and an array of Longs, among calls with columns outside the range, as text,
+# repeated or left out, Header:=xlGuess and hidden rows. None of those is tried here (MacroPress refuses them), and each
+# module is recorded apart, so that a crash keeps the others' answers.
+RD_KINDS = ["K", "apple", "Apple", "apple ", "APPLE", 1, "1", 2, (2, "n2"), 1.23, (1.234, "n2"), True, "TRUE", 0.3, None, None,
+            None, None, None, None, (45296, "date"), 45296, "2024-01-05", "café", "CAFÉ", "cafe", "straße", "STRASSE", "x"]
+T("TRemDup", "rd_kinds", ws_("Dupes1"), 'ws.Range("A15").Formula = "=0.1+0.2"', 'ws.Range("A18").Formula = "="""""',
+  'ws.Range("A19:A20").Value = CVErr(xlErrNA)', 'E: ws.Range("A1:A29").RemoveDuplicates Columns:=1, Header:=xlYes',
+  "S: ColJoin(ws, 1, 31)", "S: FJoin(ws, 1, 29)", "S: NFJoin(ws, 1, 29)", "S: ColJoin(ws, 2, 29)")
+# both columns must match, each compared apart ("ab" and "c" is not "a" and "bc"); a column outside the range stays
+RD_COLS = [["Name", "Region", "Amt", "out"], ["a", "N", 1, "o2"], ["a", "S", 2, "o3"], ["A", "n", 3, "o4"], ["b", "N", 4, "o5"],
+           ["a", "S", 5, "o6"], ["b", "N", 6, "o7"], ["c", None, 7, "o8"], ["c", None, 8, "o9"], ["ab", "c", 9, "o10"],
+           ["a", "bc", 10, "o11"]]
+T("TRemDup", "rd_cols", ws_("Dupes2"), 'E: ws.Range("A1:C11").RemoveDuplicates Columns:=Array(1, 2), Header:=xlYes',
+  "S: ColJoin(ws, 1, 11)", "S: ColJoin(ws, 2, 11)", "S: ColJoin(ws, 3, 11)", "S: ColJoin(ws, 4, 11)",
+  'E: ws.Range("F1:H11").RemoveDuplicates Columns:=Array(2), Header:=xlNo', "S: ColJoin(ws, 6, 11)", "S: ColJoin(ws, 7, 11)",
+  "S: ColJoin(ws, 8, 11)", "S: ColJoin(ws, 9, 11)")
+RD_HEAD = [["x", None, "x", None, "x"], ["x", None, "x", None, "x"], ["y", None, "y", None, "y"], ["x", None, "x", None, "x"]]
+T("TRemDup", "rd_header", ws_("Dupes3"), 'E: ws.Range("A1:A4").RemoveDuplicates Columns:=1',
+  'E: ws.Range("C1:C4").RemoveDuplicates Columns:=1, Header:=xlNo', 'E: ws.Range("E1:E4").RemoveDuplicates Columns:=1, Header:=xlYes',
+  "S: ColJoin(ws, 1, 4)", "S: ColJoin(ws, 3, 4)", "S: ColJoin(ws, 5, 4)")
+# Columns as macros give it, each on a block of its own (A:B, D:E, G:H, J:K): an array held in a variable, in
+# parentheses; the second column of the range; both columns, the second first; a number held in a variable
+RD_ARGS = [sum(([*row, None] for _ in range(4)), []) for row in [["h1", "h2"], [1, "a"], [1, "a"], [2, "b"], [1, "c"]]]
+T("TRemDup2", "rd_args", ws_("Dupes4"), "v = Array(1)", 'E: ws.Range("A1:B5").RemoveDuplicates Columns:=(v), Header:=xlYes',
+  'E: ws.Range("D1:E5").RemoveDuplicates Columns:=2, Header:=xlYes', 'E: ws.Range("G1:H5").RemoveDuplicates Columns:=Array(2, 1), Header:=xlYes',
+  "Dim colNo As Long", "colNo = 1", 'E: ws.Range("J1:K5").RemoveDuplicates Columns:=colNo, Header:=xlYes', 'S: ShowBlock(ws.Range("A1:B5"))',
+  'S: ShowBlock(ws.Range("D1:E5"))', 'S: ShowBlock(ws.Range("G1:H5"))', 'S: ShowBlock(ws.Range("J1:K5"))')
+# which text is the same: Latin-1's capital letters, each before its small one, then pairs that may or may not be one;
+# FALSE and "false", 1 and TRUE, an error and its text
+RD_FOLD = ["K", *(ch for i in range(192, 223) if i != 215 for ch in (chr(i), chr(i + 32))), "ß", "ss", "ae", "th", "a", "co-op",
+           "coop", "o'brien", "obrien", False, "false", 1, True, None, "#DIV/0!"]
+T("TRemDup2", "rd_fold", ws_("Dupes7"), f'ws.Range("A{len(RD_FOLD) - 1}").Value = CVErr(xlErrDiv0)',
+  f'E: ws.Range("A1:A{len(RD_FOLD)}").RemoveDuplicates Columns:=1, Header:=xlYes', f"S: ColJoin(ws, 1, {len(RD_FOLD)})")
+# formulas in the rows that move up (B7 points outside the range), formulas elsewhere that point into them (D), and a
+# cell below the range (A9)
+T("TRemDup3", "rd_formulas", ws_("Dupes5"), 'ws.Range("B2:B4").Formula = "=A2*2"', 'ws.Range("B5").Formula = "=$A$5*2"',
+  'ws.Range("B6").Formula = "=A6*2"', 'ws.Range("B7").Formula = "=A7*2+F9"', 'ws.Range("D2").Formula = "=A5"',
+  'ws.Range("D3").Formula = "=SUM(A2:A7)"', 'ws.Range("D4").Formula = "=B7"', 'ws.Range("D5").Formula = "=A4"',
+  'ws.Range("D6").Formula = "=A2"', 'ws.Range("D7").Formula = "=A9"', 'E: ws.Range("A1:B7").RemoveDuplicates Columns:=1, Header:=xlYes',
+  "S: FJoin(ws, 2, 7)", "S: FJoin(ws, 4, 7)", "S: ColJoin(ws, 1, 9)", "S: ColJoin(ws, 2, 7)", "S: ColJoin(ws, 4, 7)")
+# more of what is the same: a blank cell, 0 and FALSE; two errors; one number in two formats that show it alike (0.00
+# and #,##0.00), and in #,##0.00 written as a format of the workbook's own and as Excel's built-in one
+RD_KINDS2 = ["K", None, 0, False, None, None, (5, "money"), (5, "n2"), (6, "money"), (6, "n4"), "x"]
+T("TRemDup3", "rd_kinds2", ws_("Dupes8"), 'ws.Range("A5").Value = CVErr(xlErrNA)', 'ws.Range("A6").Value = CVErr(xlErrDiv0)',
+  'E: ws.Range("A1:A11").RemoveDuplicates Columns:=1, Header:=xlYes', "S: ColJoin(ws, 1, 11)", "S: NFJoin(ws, 1, 11)")
+# whole columns: the number formats that move, and the last cell afterwards
+RD_WHOLE = [["K", None, "K2", "x"], [(5, "money"), None, "a", "x"], [7, None, "b", "x"], [(5, "money"), None, "a", "x"],
+            [(8, "date"), None, "c", "x"], [7, None, "b"]]
+T("TRemDup3", "rd_whole", ws_("Dupes6"), 'E: ws.Columns("A:A").RemoveDuplicates Columns:=1, Header:=xlYes', "S: ColJoin(ws, 1, 7)",
+  "S: NFJoin(ws, 1, 7)", 'E: ws.Range("C:D").RemoveDuplicates Columns:=1, Header:=xlYes', "S: ColJoin(ws, 3, 7)", "S: ColJoin(ws, 4, 7)",
+  'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address', "S: ws.UsedRange.Address",
+  'S: ws.Range("A1").SpecialCells(xlCellTypeLastCell).Address')
+# columns with formats of their own (A #,##0.00, B unlocked), their cells too: what the cells left empty become
+T("TRemDup4", "rd_styles", ws_("Dupes9"), 'E: ws.Range("A1:B5").RemoveDuplicates Columns:=1, Header:=xlYes', "S: ColJoin(ws, 1, 6)",
+  "S: NFJoin(ws, 1, 6)", 'V: ws.Range("B2").Locked', 'V: ws.Range("B4").Locked', 'V: ws.Range("B5").Locked', 'V: ws.Range("B6").Locked')
+SHEETS += [("Dupes1", [16, 8], [[v, f"b{i}"] for i, v in enumerate(RD_KINDS, 1)] + [[], ["below"]]),
+           ("Dupes2", [8] * 9, [r + [None] + r for r in RD_COLS]), ("Dupes3", [8] * 5, RD_HEAD), ("Dupes4", [8] * 12, RD_ARGS),
+           ("Dupes5", [8] * 6, [["K", "Twice", None, "ref"], [1], [2], [1], [3], [2], [4], [], [100]]),
+           ("Dupes6", [12, 8, 8, 8], RD_WHOLE), ("Dupes7", [10], [[v] for v in RD_FOLD]), ("Dupes8", [12], [[v] for v in RD_KINDS2]),
+           ("Dupes9", [(10, "money"), (10, "unlocked")], [[(k, "money"), (n, "unlocked")] for k, n in
+                                                         [("K", "h"), ("a", 1), ("b", 2), ("a", 3), ("b", 4)]])]
+
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

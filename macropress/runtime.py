@@ -183,6 +183,15 @@ def val(x):
     return default_value(raw(x))
 
 
+def columns_by_reference(obj, columns):
+    """obj, for obj.RemoveDuplicates Columns:=v with v a variable, which VBA passes to Excel as the variable itself.
+    Excel was recorded taking a number so; an array so was not recorded (both runs on which Excel for Mac quit had
+    made that call), and Columns:=(v), which passes the array's value, is how macros give one."""
+    if isinstance(raw(columns), VBAArray):
+        raise VBANotImplemented("RemoveDuplicates Columns:=v, an array in a variable passed as it is (Columns:=(v) is)")
+    return obj
+
+
 def member_value(o, name, args, kwargs):
     if o is NOTHING:
         raise VBARuntimeError(91, "Object variable or With block variable not set")

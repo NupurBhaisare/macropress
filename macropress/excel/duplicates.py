@@ -5,7 +5,7 @@ writes them, and the rest of the range is cleared as Clear clears it, General an
 import re
 
 from ..errors import VBANotImplemented
-from ..numfmt import shown
+from ..showing import shown
 from ..values import VBAArray, VBAObject, XLError, default_value, to_long
 from .constants import MAX_COL, MAX_ROW
 from .sorting import rewrite_rows

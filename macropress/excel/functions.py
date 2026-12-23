@@ -39,6 +39,8 @@ APPLICATION_OWN = {"LEFT", "VALUE", "ROWS", "COLUMNS"}
 _TEXT_ARGUMENTS = {"TEXTJOIN", "CONCAT"}
 # Arguments only true or false matter in, (function, position from 0): TRUE is the same there as VBA's -1.
 _TRUTHS = {("TEXTJOIN", 1), ("DAYS360", 2)}
+# Whose arguments early-bound VBA hands over as they are given, recorded: TRUE, "5%" and "1,234" to TEXT.
+_AS_GIVEN = {"TEXT"}
 _PLAIN_NUMBER = re.compile(r"^\s*[-+]?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?\s*$")
 
 
@@ -175,6 +177,8 @@ class WorksheetFunction(VBAObject):
                 raise VBANotImplemented(f"{label} given Null")
             return ("missing",)
         if isinstance(v, bool) and (fname, i) in _TRUTHS:
+            return ("const", v)
+        if fname in _AS_GIVEN and isinstance(v, (bool, str)):
             return ("const", v)
         if early and one_value and (isinstance(v, (bool, XLError)) or isinstance(v, str) and _numberish(v)):
             raise VBANotImplemented(f"{label} given {v!r}, which early-bound VBA may turn into another type first")

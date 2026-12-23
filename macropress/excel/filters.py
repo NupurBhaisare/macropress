@@ -35,6 +35,11 @@ class Criterion:
         raise NotImplementedError
 
 
+def _is_pattern(text):
+    """Whether a criterion has a wildcard: * or ?, not written ~* or ~?."""
+    return re.search(r"[*?]", re.sub(r"~[*?~]", "", text)) is not None
+
+
 def _shown(sheet, r, c):
     """A cell's text as a filter matches it: without the spaces before and after it."""
     return sheet.cell_text(r, c).strip(" ")
@@ -51,7 +56,11 @@ class ValuesCriterion(Criterion):
         text = _shown(sheet, r, c)
         if text == "":
             return self.blank
-        return text.casefold() in self.values
+        if text.casefold() not in self.values:
+            return False
+        if "$" in text and is_numeric_value(sheet.raw_value(r, c)):  # Excel did not find $5.00 where $ is not its sign
+            raise VBANotImplemented(f"a filter for {text}: how Excel reads a currency sign goes by regional settings")
+        return True
 
     def describe(self):
         return {"values": sorted(self.values), "blank": self.blank}
@@ -73,9 +82,13 @@ class OpCriterion(Criterion):
         number = parse_number_text(operand)
         numbers = number is not None and is_numeric_value(value)
         if op == "=":  # "is": the cell shows this text, so 1250 formatted 1,250.00 is not "1250"
+            if is_numeric_value(value) and _is_pattern(operand):  # a wildcard finds text alone: *K not 1.2K
+                return False
             return wildcard_regex(operand).fullmatch(_shown(sheet, r, c)) is not None
-        if op == "<>":  # "is not": by value against a number, by what the cell shows against text
-            return float(value) != number if numbers else wildcard_regex(operand).fullmatch(_shown(sheet, r, c)) is None
+        if op == "<>":  # "is not": a number by its value, so it is never a text, not even the one it shows
+            if is_numeric_value(value):
+                return number is None or float(value) != number
+            return wildcard_regex(operand).fullmatch(_shown(sheet, r, c)) is None
         if numbers:  # more or less than a number: only a number is, never text that reads as one
             a, b = float(value), number
         elif number is None and isinstance(value, str) and value != "":  # before or after a text: only text is

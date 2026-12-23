@@ -15,6 +15,7 @@ from . import entry, formula as fx
 from .errors import VBANotImplemented
 from .formula import Array, XLError, _Err, finite, num, text, truth
 from .numfmt import BUILTIN_FORMATS, is_date_format, is_time_format
+from .showing import section_count, shown, shown_of_text
 from .values import fifteen
 
 
@@ -707,6 +708,25 @@ def f_rept(ev, args):
     if n < 0 or len(s) * n > _TEXT_LIMIT:
         _fail("#VALUE!")
     return s * n
+
+
+def f_text(ev, args):
+    """TEXT: a value as a number format shows it. Text that reads as a number is taken as one (TEXT("007","@") is 7);
+    TRUE and FALSE stand as they are. A format of more than four sections is #VALUE!."""
+    v, code = fx.scalar(ev.ev(args[0])), text(ev.ev(args[1]))
+    if isinstance(v, XLError):
+        raise _Err(v)
+    if section_count(code) > 4:
+        _fail("#VALUE!")
+    if isinstance(v, bool):
+        return text(v)
+    if isinstance(v, str):
+        number = entry.value_of(v)
+        v = v if number is None else number
+    out = shown_of_text(v, code, fills=True) if isinstance(v, str) else shown(num(v), code, fills=True)
+    if out is None:
+        raise VBANotImplemented(f"TEXT with the number format {code!r}, whose text is not known")
+    return out
 
 
 def f_exact(ev, args):
@@ -1566,7 +1586,7 @@ FUNCTIONS = {
     "WORKDAY.INTL": f_workday_intl, "YEARFRAC": f_yearfrac, "DAYS360": f_days360, "TIME": f_time, "HOUR": f_hour,
     "MINUTE": f_minute, "SECOND": f_second,
     "FIND": f_find, "SEARCH": f_search, "SUBSTITUTE": f_substitute, "REPLACE": f_replace, "REPT": f_rept,
-    "EXACT": f_exact, "PROPER": f_proper, "TEXTJOIN": f_textjoin, "CHAR": f_char, "CODE": f_code, "UNICHAR": f_unichar,
+    "TEXT": f_text, "EXACT": f_exact, "PROPER": f_proper, "TEXTJOIN": f_textjoin, "CHAR": f_char, "CODE": f_code, "UNICHAR": f_unichar,
     "UNICODE": f_unicode, "CLEAN": f_clean, "N": f_n, "T": f_t, "VALUE": f_value,
     "IFS": f_ifs, "SWITCH": f_switch, "IFNA": f_ifna, "ISERROR": f_iserror, "ISERR": f_iserr, "ISNA": f_isna,
     "ISLOGICAL": f_islogical, "ISNONTEXT": f_isnontext, "ISEVEN": f_iseven, "ISODD": f_isodd, "ISREF": f_isref,
@@ -1588,7 +1608,7 @@ FUNCTIONS = {
 # TYPE's o is one value of a range but an array kept whole (TYPE({1,2}) is 64).
 _VALUES = """ROUNDUP ROUNDDOWN TRUNC CEILING FLOOR CEILING.MATH FLOOR.MATH CEILING.PRECISE ISO.CEILING FLOOR.PRECISE MOD
     SIGN POWER SQRT EXP LN LOG LOG10 EVEN ODD DATE YEAR MONTH DAY WEEKDAY DATEDIF DAYS ISOWEEKNUM DAYS360 TIME HOUR
-    MINUTE SECOND FIND SEARCH SUBSTITUTE REPLACE REPT EXACT PROPER CHAR CODE UNICHAR UNICODE CLEAN VALUE IFNA ISERROR
+    MINUTE SECOND FIND SEARCH SUBSTITUTE REPLACE REPT TEXT EXACT PROPER CHAR CODE UNICHAR UNICODE CLEAN VALUE IFNA ISERROR
     ISERR ISNA ISLOGICAL ISNONTEXT ERROR.TYPE PMT IPMT PPMT PV FV NPER SLN SYD DB DDB XIRR RATE"""
 TAKES = {
     **{name: "v" for name in _VALUES.split()},
@@ -1610,7 +1630,7 @@ _COUNTS = {
     "WEEKDAY": (1, 2), "EOMONTH": (2, 2), "EDATE": (2, 2), "DATEDIF": (3, 3), "DAYS": (2, 2), "ISOWEEKNUM": (1, 1),
     "WEEKNUM": (1, 2), "NETWORKDAYS": (2, 3), "NETWORKDAYS.INTL": (2, 4), "WORKDAY": (2, 3), "WORKDAY.INTL": (2, 4),
     "YEARFRAC": (2, 3), "DAYS360": (2, 3), "TIME": (3, 3), "HOUR": (1, 1), "MINUTE": (1, 1), "SECOND": (1, 1),
-    "FIND": (2, 3), "SEARCH": (2, 3), "SUBSTITUTE": (3, 4), "REPLACE": (4, 4), "REPT": (2, 2), "EXACT": (2, 2),
+    "FIND": (2, 3), "SEARCH": (2, 3), "SUBSTITUTE": (3, 4), "REPLACE": (4, 4), "REPT": (2, 2), "TEXT": (2, 2), "EXACT": (2, 2),
     "PROPER": (1, 1), "TEXTJOIN": (3, 254), "CHAR": (1, 1), "CODE": (1, 1), "UNICHAR": (1, 1), "UNICODE": (1, 1),
     "CLEAN": (1, 1), "N": (1, 1), "T": (1, 1), "VALUE": (1, 1), "SWITCH": (3, 254), "IFNA": (2, 2),
     "ISERROR": (1, 1), "ISERR": (1, 1), "ISNA": (1, 1), "ISLOGICAL": (1, 1), "ISNONTEXT": (1, 1), "ISEVEN": (1, 1),

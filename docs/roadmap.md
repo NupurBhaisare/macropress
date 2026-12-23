@@ -18,9 +18,9 @@ split into eight groups. Each can be built, checked against Excel and released b
 | # | Group | Stops macros today at | Needs | Size |
 | --- | --- | --- | --- | --- |
 | 1 | [First lines of a recorded macro](#1-the-first-lines-of-a-recorded-macro) | `.Font`, unless told to pass over it (1.1 to 1.5 are done) | nothing | small, five pieces |
-| 2 | [Worksheet functions](#2-worksheet-functions) | `TEXT` (2.1 to 2.6 are done) | nothing | large, ships in slices |
+| 2 | [Worksheet functions](#2-worksheet-functions) | `TEXT` of a date (2.1 to 2.6 are done, `TEXT` of numbers by 4.1) | nothing | large, ships in slices |
 | 3 | [Finding and collecting](#3-finding-and-collecting) | `Scripting.Dictionary` (the rest is done) | nothing (a Windows recording for `Dictionary`) | medium |
-| 4 | [Numbers as text](#4-numbers-as-text) | `.Text` of a date, `Format(x, "mmm-yy")`, `TEXT()` | 1 | medium |
+| 4 | [Numbers as text](#4-numbers-as-text) | `.Text` and `TEXT()` of a date, `Format(x, "mmm-yy")` (4.1 is done) | 1 | medium |
 | 5 | [Appearance](#5-appearance) | `Font`, `Interior`, `Borders`, `ColumnWidth`, `Merge` | 1, 4 | large |
 | 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Rows.Delete`, `Insert`, `Sheets.Add`, `Sheets.Copy` | 3 for filtered deletes, 5 for copies | very large |
 | 7 | [Other workbooks and files](#7-other-workbooks-and-files) | `Workbooks.Open`, `SaveAs`, `Open … For Output`, Outlook | 4, 5, 6 | very large |
@@ -372,8 +372,18 @@ one number in two formats not yet written out (dates, group 4); whole columns th
 
 ## 4. Numbers as text
 
-One reader of format codes, used by `Range.Text`, filters, `Find`, the `TEXT` function and VBA's `Format`.
-[`numfmt.shown`](../macropress/numfmt.py) covers General and plain digits today.
+One reader of format codes, used by `Range.Text`, filters, `Find`, the `TEXT` function and VBA's `Format`:
+[`showing.py`](../macropress/showing.py). It ships in pieces: 4.1 numbers, 4.2 dates and times, 4.3 VBA's `Format`, and
+4.4 the format a formula takes from the cells it reads.
+
+**Status**: 4.1 done, recorded from Excel first (32 tests). What it settled: a number that shows as zero takes no minus
+(`-0.001` under `0.00` is `0.00`), but the format's negative section keeps its own (`-0.4` under `0;(0)` is `(0)`); a
+section whose condition holds for negative numbers alone (`[<0]`) writes no minus, any other does; a number no
+condition covers shows as General when the format has one section; General rounds to 9 decimals from 0.0001 up and
+turns to an exponent below it, unless 9 decimals show all of the number; `##0.0E+0` steps its exponent by three;
+`TEXT` gives a space for `_x` and nothing for `*x`; a filter's wildcard never finds a number, and its `<>` goes by a
+number's value. Left open: fractions, `[Color10]` (`TEXT` refused it on the Mac that recorded, whose region is not
+the US), and a filter for an amount with a `$` (found nothing there, where `$` is not the region's sign).
 
 - **Sections**: positive; negative; zero; text. Conditions (`[>=100]`). Colours, which text ignores. A format with
   one section adds the minus sign; one with a negative section does not.

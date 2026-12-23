@@ -312,7 +312,7 @@
      "2": 1004.0,
      "4": 1004.0,
      "5": "[Out]",
-     "6": "[Integer:296]"
+     "6": "[Integer:299]"
     }
    }
   },
@@ -392,6 +392,19 @@
      "6": "[Variant()]",
      "7": "[Double()]",
      "11": "[Variant()]"
+    }
+   }
+  },
+  {
+   "why": "Commas between digits. The Mac that recorded Excel's answers groups digits its region's way, the last three and then by twos (12,34,567); MacroPress follows US settings, by threes (1,234,567).",
+   "tests": {
+    "T_sh_text01": {
+     "8": "[1,234,567.89]",
+     "9": "[-1,234,567]",
+     "10": "[1,000,000]"
+    },
+    "T_sh_cell01": {
+     "5": "[1,234,567.89]"
     }
    }
   }
@@ -484,11 +497,13 @@
   "T_pr_fill": "cutting cells of a protected sheet (unverified)",
   "T_pr_paste_unlocked": "protecting a protected sheet again with other options and an",
   "T_rc_a1": "an A1 reference in a formula written R1C1 style (=A1+1)",
+  "T_sh_colour": "TEXT with the number format '[Color10]0', whose text is not ",
+  "T_sh_filter3": "reading '$5.00' as a number: whether VBA takes a currency si",
   "T_shown": "the displayed text of B5!L6: -123.4567 may not fit its colum",
   "T_strnum": "reading '$5' as a number: whether VBA takes a currency sign ",
   "T_text3": "the displayed text of FX!M2: 46083 in the number format yyyy",
   "T_text5": "the displayed text of S!AB3: 45296 in the number format m/d/",
-  "T_text6": "the displayed text of S!AB5: 123456789012 in the number form",
+  "T_text6": "the displayed text of S!AB5: 1.23457E+11 may not fit its col",
   "T_tx_code2": "reading TT!N1: a formula whose value could not be calculated",
   "T_txt01": "the displayed text of B4!F1: 1234.56789 may not fit its colu",
   "T_txt02": "the displayed text of B4!F2: 123456789 may not fit its colum",
@@ -496,20 +511,16 @@
   "T_txt04": "the displayed text of B4!F4: 0.000012345 may not fit its col",
   "T_txt05": "the displayed text of B4!F5: 1234567.891 may not fit its col",
   "T_txt06": "the displayed text of B4!F6: -1234567.5 may not fit its colu",
-  "T_txt07": "the displayed text of B4!F7: 0.1234567891234 in the number f",
-  "T_txt08": "the displayed text of B4!F8: 1E+15 in the number format Gene",
-  "T_txt09": "the displayed text of B4!F9: 1.5E-10 in the number format Ge",
+  "T_txt07": "the displayed text of B4!F7: 0.123456789 may not fit its col",
   "T_txt10": "the displayed text of B4!F10: 99999999999 may not fit its co",
-  "T_txt11": "the displayed text of B4!F11: 123456.789012 in the number fo",
+  "T_txt11": "the displayed text of B4!F11: 123456.789 may not fit its col",
   "T_txt13": "the displayed text of B4!F13: 1234567.8 may not fit its colu",
-  "T_txt15": "the displayed text of B4!F15: 0.333333333333333 in the numbe",
-  "T_txt16": "the displayed text of B4!F16: 100000000000 in the number for",
+  "T_txt15": "the displayed text of B4!F15: 0.333333333 may not fit its co",
   "T_txt18": "the displayed text of B4!F18: 123456789.5 may not fit its co",
-  "T_txt19": "the displayed text of B4!F19: -12345678901 in the number for",
+  "T_txt19": "the displayed text of B4!F19: -12345678901 may not fit its c",
   "T_txt20": "the displayed text of B4!F20: 0.00001234 may not fit its col",
   "T_txtnarrow": "the displayed text of B4!E1: 123456 may not fit its column a",
   "T_vb_app_countblank": "COUNTBLANK of a value, not a range",
-  "T_vb_app_text": "Application.TEXT is not modelled",
   "T_vb_app_transpose": "Transpose of a int",
   "T_vb_late1": "WorksheetFunction.Roundup given a range of several cells for",
   "T_vb_late2": "WorksheetFunction.Roundup given True, which early-bound VBA ",
@@ -529,7 +540,6 @@
   "T_vb_one8": "Application.Rank given an array where a formula must have a ",
   "T_vb_one9": "WorksheetFunction.TextJoin given several texts, which Excel ",
   "T_vb_wf_countblank": "COUNTBLANK of a value, not a range",
-  "T_vb_wf_text": "WorksheetFunction.TEXT is not modelled",
   "T_vb_wf_transpose": "Transpose of a int",
   "T_w12": "writing '1/2' to a cell: Excel turns it into a date or a tim",
   "T_w23": "writing '12-13' to a cell: Excel turns it into a date or a t",

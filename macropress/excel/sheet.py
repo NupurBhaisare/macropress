@@ -3,10 +3,12 @@
 import re
 
 from ..errors import VBANotImplemented, VBARuntimeError
-from ..numfmt import after_entry, shown
+from ..numfmt import after_entry
+from ..showing import shown, shown_of_text
 from ..values import (
     NOTHING,
     VBAObject,
+    XLError,
     default_value,
     format_double,
     to_long,
@@ -119,23 +121,24 @@ class Sheet(VBAObject):
         return int(width - 0.71) if c not in self.hidden_cols else 0  # a width in the file includes the cell's padding
 
     def cell_text(self, r, c):
-        """The text the cell shows in a column wide enough for it: what a filter matches. A number is shown by its
-        number format, for the formats numfmt.shown covers."""
+        """The text the cell shows in a column wide enough for it: what a filter matches. A number, and text, is
+        shown by its number format, for the formats showing.py reads."""
         cell = self.get_cell(r, c)
         if cell is None or cell.value is None:
             return ""
         v = self.raw_value(r, c)
         if isinstance(v, bool):
             return "TRUE" if v else "FALSE"
-        if isinstance(v, (int, float)):
-            text = shown(float(v), cell.numfmt)
-            if text is None:
-                raise VBANotImplemented(
-                    f"the displayed text of {self.name}!{col_letters(c)}{r}: "
-                    f"{format_double(float(v))} in the number format {cell.numfmt or 'General'}"
-                )
-            return text
-        return str(v)
+        if isinstance(v, XLError):
+            return str(v)
+        number = isinstance(v, (int, float))
+        text = shown(float(v), cell.numfmt) if number else shown_of_text(str(v), cell.numfmt)
+        if text is None:
+            raise VBANotImplemented(
+                f"the displayed text of {self.name}!{col_letters(c)}{r}: "
+                f"{format_double(float(v)) if number else repr(v)} in the number format {cell.numfmt or 'General'}"
+            )
+        return text
 
     # --- formats: a cell's number format, and whether it is locked
     def inherited(self, r, c):

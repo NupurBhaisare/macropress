@@ -1096,6 +1096,16 @@ class ExcelModel(Runner):
         ]
         self.assertEqual(self.prints(body), expected)
 
+    def test_a_format_that_is_not_read_is_not_guessed(self):
+        # a date, a fraction, a fill that goes by the column's width, and text among the decimals
+        for code in ("m/d/yyyy", "# ?/?", "_(* #,##0.00_)", "0.0 0"):
+            with self.subTest(code=code), self.assertRaisesRegex(VBANotImplemented, "displayed text of Sheet1!A1"):
+                self.prints(f'Range("A1").NumberFormat = "{code}"\nRange("A1").Value2 = 5\nx = Range("A1").Text')
+        text = 'Range("A1").Formula = "=TEXT(5,""{}"")"\nDebug.Print Range("A1").Value'
+        self.assertEqual(self.prints(text.format("0.0")), ["5.0"])
+        with self.assertRaisesRegex(VBANotImplemented, "a formula whose value could not"):
+            self.prints(text.format("m/d/yyyy"))
+
     def test_remove_duplicates_as_excel_does(self):
         body = (
             'Range("A1").Value = "K"\nRange("A2").Value = "x"\nRange("A3").Value = "X"\nRange("A4").Value = 2\n'

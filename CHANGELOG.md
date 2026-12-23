@@ -111,11 +111,17 @@ The first public release.
 - `Range.RemoveDuplicates` ([roadmap](docs/roadmap.md), 3.3), recorded from Excel first (9 more tests in the parity
   suite): the columns compared, the header, which rows are the same (text without regard to case, numbers as they are
   shown), and what moves: the rows kept move up as `Sort` moves rows, and the rest is cleared as `Clear` clears it.
+- **Numbers as text** ([roadmap](docs/roadmap.md), 4.1), recorded from Excel first (32 more tests in the parity
+  suite): one reader of number formats for `Range.Text`, filters, `Find` and the worksheet function `TEXT`, new in
+  formulas and from VBA. It reads sections, conditions, thousands and scaling commas, percentages, exponents, currency
+  signs and text in a format, and General for numbers of any length. Dates, times and fractions still stop the run.
 
 ### Fixed
 
 Found by running those macros in both Excel and MacroPress and comparing every answer.
 
+- **Filters on numbers**: a wildcard found numbers by the text they show (`1*` a 1250), and `<>` left out a number that
+  showed the text given. Excel's wildcards find text alone, and its `<>` goes by a number's value.
 - **Errors of dynamic arrays**: `#SPILL!` and `#CALC!` read from VBA as error 2015 (`CStr` gave "Error 2015"); they
   are 2045 and 2050, as in Excel, and `CVErr` gives them. A function worked out for each value of an array that
   hands back an array each time (`=SEQUENCE(A1:A2)`) stopped the run; each shows its first value, as in Excel.

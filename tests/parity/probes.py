@@ -3132,6 +3132,111 @@ SHEETS += [("Dupes1", [16, 8], [[v, f"b{i}"] for i, v in enumerate(RD_KINDS, 1)]
            ("Dupes9", [(10, "money"), (10, "unlocked")], [[(k, "money"), (n, "unlocked")] for k, n in
                                                          [("K", "h"), ("a", 1), ("b", 2), ("a", 3), ("b", 4)]])]
 
+# ------------------------------------------------------------------------------------------------ numbers shown as text
+# 4.1: what a number format shows of a number, through TEXT (from VBA, so that no column's width comes into it) and
+# through Text (of a cell in a column wide enough for all of it, Shown!A1). Dates and times are 4.2's.
+SHOW_TEXT = [
+    # digits, rounding (half away from 0, on the 15-digit number) and a negative that rounds to nothing
+    ("1234.5", "0"), ("-1234.5", "0"), ("2.5", "0"), ("-0.4", "0"), ("-0.001", "0.00"), ("1.005", "0.00"), ("0", "0.00"),
+    ("1234567.891", "#,##0.00"), ("-1234567", "#,##0"), ("999999.5", "#,##0"), ("123", "00000"), ("0.25", "0.0#"), ("1.5", "0.0#"),
+    ("0", "#"), ("0.5", "#.##"), ("5", "#.##"), ("1.5", "0.0?"), ("5", "??0.00"), ("12345", "000-00"), ("1234.5678", "#,##0.000"),
+    # thousands dropped by trailing commas, and percentages
+    ("1234567", "#,"), ("1234567", "0.0,,"), ("123456789", '#,##0,,"M"'), ("500", "0,"), ("499", "0,"), ("0.125", "0%"),
+    ("0.12345", "0.00%"), ("-0.5", "0%"), ("1234567", "#,##0.0,"),
+    # what stands as it is: quoted, escaped, bare, a space as wide as a character, a currency
+    ("1234.5", '"$"#,##0.00'), ("1234.5", "$#,##0.00"), ("-1234.5", '"$"#,##0.00'), ("-5", "$0"), ("1234.5", '#,##0.00 "USD"'),
+    ("5", "\\#0"), ("5", "0\\%"), ("-5", '0" kg"'), ("5", "+0;-0;0"), ("-5", "+0;-0;0"), ("5", "(0)"), ("5", "0_)"), ("-5", "0_);(0)"),
+    ("1234.5", "[$€-407] #,##0.00"), ("1234.5", "#,##0.00 [$€-407]"), ("1234.5", "[$USD] #,##0.00"), ("1234.5", "£#,##0.00"),
+    ("1234.5", "[$¥-411]#,##0"), ("5", "[$-409]0.00"),
+    # sections, colours and conditions
+    ("-5", "0;(0)"), ("0", '0;-0;"zero"'), ("-5", "0;;"), ("0", "0;;"), ("5", ";;;"), ('"abc"', '0;0;0;"text: "@'), ('"abc"', "0.00"),
+    ("-5", "[Red]0;[Blue]-0"), ("5", "[Red]0.00"), ("-5", "#,##0.00_);[Red](#,##0.00)"), ("0", "0;-0"), ("-0.4", "0;(0)"),
+    ("-0.4", '0;-0;"zero"'), ("-5", "0.0;"), ("5", "0.0;"), ("-5", "0;0"), ("1500", '[>=1000]#,##0,"K";0'), ("999", '[>=1000]#,##0,"K";0'),
+    ("-5", '[>=1000]#,##0,"K";0'), ("2500000", '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0'), ("2500", '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0'),
+    ("5", '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0'), ("-2500", '[>=1000000]0.0,,"M";[>=1000]0.0,"K";0'), ("-5", '[<0]"neg";0'),
+    # scientific
+    ("12345.678", "0.00E+00"), ("0.00012345", "0.00E+00"), ("-12345", "0.00E+00"), ("0", "0.00E+00"), ("12345", "##0.0E+0"),
+    ("5", "0E+0"), ("12345", "0.0E-00"), ("0.00012345", "0.0E-00"),
+    # General, at most 11 characters
+    ("1 / 3", "General"), ("2 / 3", "General"), ("-1 / 3", "General"), ("123.456789012", "General"), ("1234567.891234", "General"),
+    ("12345678.9", "General"), ("12345678901#", "General"), ("123456789012#", "General"), ("-12345678901#", "General"),
+    ("1E+15", "General"), ("1.5E-10", "General"), ("0.000012345", "General"), ("0.0001234567", "General"), ("0.00001", "General"),
+    ("0.000001", "General"), ("0.0000001", "General"), ("12345.6789012345", "General"), ("0.1 + 0.2", "General"), ("1E+100", "General"),
+    ("99999999999.5", "General"), ("999999999999#", "General"), ("-0.5", "General"), ("1E-20", "General"), ("5", '"x"General'),
+    # what TEXT makes of values other than numbers, and of codes with fills and spaces
+    ("True", "0"), ("Empty", "0"), ('"123"', "0.00"), ('"1,234"', "0"), ('""', "0"), ("1234.5", '""'), ("5", "@"), ('"abc"', "@"),
+    ("1234.5", '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)'), ("0", '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)'),
+    ('"abc"', '_(* #,##0.00_);_(* (#,##0.00);_(* "-"??_);_(@_)'), ("5", "general"), ("5", "**0"), ("-1234.5", "$#,##0.00_);($#,##0.00)"),
+    # where General turns to an exponent, and rounding that carries
+    ("0.0000123456", "General"), ("0.00009999999", "General"), ("1E-9", "General"), ("1.5E-9", "General"), ("1E-10", "General"),
+    ("1.23E-7", "General"), ("1.234567E-7", "General"), ("1.23456789E-10", "General"), ("1.23456789E+100", "General"),
+    ("-123456789012#", "General"), ("99999999999.4", "General"), ("1234567890.5", "General"), ("0.99999999999", "General"),
+    ("9999999.9999", "General"), ("9.999996E+20", "General"), ("-5", 'General" kg"'), ("-0.5", "General;(General)"),
+    # the sign where a format is text alone, and under conditions
+    ("-5", '""'), ("-5", '"abc"'), ("-5", "[<0]0.0;0"), ("-5", "[<=0]0.0;0"), ("-5", "[<100]0.0;0"), ("5", "[<100]0.0;0"),
+    ("-200", "[>100]0;[<-100]0.0;0"), ("-50", "[>100]0;[<-100]0.0;0"), ("-0.4", "[>=1000]0;0"), ("-5", "[>100]0;0.0"),
+    ("-5", "[>-10]0.0;0"), ("-5", "[>=1000]0;[>=100]0.0;0.00"), ("-1", "[=-1]0.0;0"),
+    # what stands between and after digits, and a few codes met in finance
+    ("5551234567#", "(000) 000-0000"), ("5", "0.0x"), ("-5", "0.0 x"), ("5", '0.0"x"'), ("5", "0,000"),
+    ("-1234.5", "#,##0.00;[Red]-#,##0.00"), ("-0.285", "0%;(0%)"), ("1.23456789012345E+20", "0"), ("0.1 + 0.2", "0.00000000000000000"),
+    # scientific: rounding that carries, and exponents in steps of the digits before the point
+    ("9.999", "0.00E+00"), ("999.96", "##0.0E+0"), ("0.00012", "##0.0E+0"), ("1234567", "##0.0E+0"), ("1E+100", "0.00E+00"),
+    ("-0.00012", "0E+00;(0E+00)"), ("0", "##0.0E+0"), ("123456", "##0.0E+0"),
+    # numbers as text, and text through a format
+    ("1 / 3", "@"), ("123456789012#", "@"), ("5", '"pre "@'), ("-5", "0;0;0;@"), ('"5%"', "0.00"), ('"abc"', ";;;"), ('"abc"', "0;-0;;@"),
+    ('"abc"', '"x"0'), ("False", "0.00"), ('"abc"', '"pre "@'), ("-5", ""),
+    # a condition that leaves the next section the negatives, and one condition before three sections
+    ("-5", "[>=0]0;0.0"), ("-5", "[>0]0;0.0"), ("-5", '[>=1000]0.0,"K";0.0;0'), ("0", '[>=1000]0.0,"K";0.0;0'), ("5", '[>=1000]0.0,"K";0.0;0'),
+    # a minus with no digit to go by, text that reads as a number, and the rarer places of digits and commas
+    ("-0.4", "#"), ("-0.4", '"abc"'), ("-20", "[>-10]0;0.0"), ("-5", "_(0_)"), ('"007"', "@"), ('"123"', '"t: "@'), ("True", "@"),
+    ("1234567", "#,##0,.0"), ("5.25", ".00"), ("5", "###-####"), ("5", "?,??0"), ("12345", "00.0E+0"), ("12345", "#.##E+0"),
+    ("5", "0;@"), ("-5", "0;@"), ('"abc"', "0;@"), ('"abc"', "0;-0;@"), ("0", "0;-0;@"), ("-5", "[<-10]0;[<0]0.0;0"), ("5", "[<0]0.00"), ("-5", "[>0]0.00"),
+]
+for k in range(0, len(SHOW_TEXT), 15):
+    T("TShow1", f"sh_text{k // 15 + 1:02d}", *[f"S: Application.WorksheetFunction.Text({v}, {q(c)})" for v, c in SHOW_TEXT[k : k + 15]])
+# Text of a cell, in a column wide enough: the codes a macro gives NumberFormat, and text in a cell of one
+SHOW_CELL = [
+    ("1234.5", "0"), ("-0.4", "0"), ("-0.001", "0.00"), ("1.005", "0.00"), ("1234567.891", "#,##0.00"), ("0", "#"), ("0.5", "#.##"),
+    ("1.5", "0.0?"), ("5", "??0.00"), ("12345", "000-00"), ("123456789", '#,##0,,"M"'), ("0.125", "0%"), ("-1234.5", '"$"#,##0.00'),
+    ("1234.5", '#,##0.00 "USD"'), ("5", "0_)"), ("-5", "0_);(0)"), ("1234.5", "[$€-407] #,##0.00"), ("1234.5", "[$USD] #,##0.00"),
+    ("-5", "0;(0)"), ("0", '0;-0;"zero"'), ("-5", "0;;"), ('"abc"', '0;0;0;"text: "@'), ('"abc"', "0.00"), ("-5", "#,##0.00_);[Red](#,##0.00)"),
+    ("-0.4", "0;(0)"), ("1500", '[>=1000]#,##0,"K";0'), ("-5", '[>=1000]#,##0,"K";0'), ("12345.678", "0.00E+00"), ("12345", "##0.0E+0"),
+    ("1 / 3", "General"), ("123456789012#", "General"), ("0.000012345", "General"), ("0.0000001", "General"), ("1E-20", "General"),
+    ("True", "0.00"), ("1234.5", "$#,##0.00_);($#,##0.00)"), ("-1234.5", "$#,##0.00_);($#,##0.00)"), ("0.0000123456", "General"),
+    ("1234567890.5", "General"), ("-123456789012#", "General"), ("5", '0.0"x"'), ('"abc"', ";;;"), ('"abc"', "0;-0;;@"),
+    ("-5", '"abc"'), ("-5", "[<0]0.0;0"), ("5551234567#", "(000) 000-0000"), ("-0.00012", "0.0E+00"),
+]
+for k in range(0, len(SHOW_CELL), 5):
+    T("TShow2", f"sh_cell{k // 5 + 1:02d}", ws_("Shown"),
+      *[x for v, c in SHOW_CELL[k : k + 5] for x in (f'ws.Range("A1").NumberFormat = {q(c)}', f'ws.Range("A1").Value = {v}',
+                                                     'S: ws.Range("A1").Text')])
+# TEXT in formulas, over cells: C1:C7 of Shown2 hold 1234.5, text, TRUE, a blank, an error, "12" and -0.4
+TF("TShow3", "sh_formula", "Shown2", "E", ['=TEXT(C1,"#,##0.00")', '=TEXT(C2,"0.00")', '=TEXT(C3,"0.00")', '=TEXT(C4,"0.00")', '=TEXT(C5,"0.00")',
+                                           '=TEXT(C6,"0.00")', '=TEXT(C7,"0;(0)")', '=TEXT(C1,)', "=TEXT(C1,0)", '=TEXT(,"0.0")', '=TEXT(C1,C4)',
+                                           '="Total: "&TEXT(C1*2,"$#,##0")', '=TEXT(C1,"0;0;0;0;0")', '=TEXT(1/3,"0.0%")', '=TEXT(-C1,"#,##0.0_);(#,##0.0)")'],
+   setup=['ThisWorkbook.Worksheets("Shown2").Range("C5").Formula = "=NA()"'])
+T("TShow3", "sh_spill", ws_("Shown2"), 'ws.Range("G1").Formula2 = "=TEXT(C1:C3,""0.0"")"', 'S: ws.Range("G1").Value', 'S: ws.Range("G2").Value',
+  'S: ws.Range("G3").Value')
+T("TShow3", "sh_colour", 'S: Application.WorksheetFunction.Text(5, "[Color10]0")')
+# What Find and a filter match is what the cells show: J2:J6 of Shown3 hold 5, -5, 1234.5, 5 and 0.05. An amount with a $
+# a filter does not find by its text, and a number it never finds by a wildcard.
+SHOWN_SETUP = [ws_("Shown3"), 'ws.Range("J2:J3").NumberFormat = "$#,##0.00_);($#,##0.00)"', 'ws.Range("J4").NumberFormat = "0.0,""K"""',
+               'ws.Range("J5").NumberFormat = "0.00"', 'ws.Range("J6").NumberFormat = "0.0%"']
+T("TShow3", "sh_filter", *SHOWN_SETUP,
+  *[x for f in ('"1.2K"', '"5.0%"', '"=*K"', '"5"', '"<>1.2K"', 'Array("5.0%", "1.2K"), xlFilterValues')
+    for x in (f'ws.Range("J1:J6").AutoFilter 1, {f}', "S: Vis(ws)")], "ws.AutoFilterMode = False")
+SHOWN_KINDS = [("0.000", "5.000"), ("0.00_)", "6.00"), ("(0.00)", "(7.00)"), ('0"" kg""', "8 kg"), ("£0.00", "£9.00")]  # 5 to 9 in L2:L6
+T("TShow3", "sh_filter2", ws_("Shown3"), *[f'ws.Range("L{r}").NumberFormat = "{c}"' for r, (c, _t) in enumerate(SHOWN_KINDS, 2)],
+  *[x for _c, t in SHOWN_KINDS for x in (f'ws.Range("L1:L6").AutoFilter 1, "{t}"', "S: Vis(ws)")], "ws.AutoFilterMode = False")
+T("TShow3", "sh_filter3", *SHOWN_SETUP, *[x for f in ("$5.00", "($5.00)") for x in (f'ws.Range("J1:J6").AutoFilter 1, "{f}"', "S: Vis(ws)")],
+  "ws.AutoFilterMode = False")
+T("TShow3", "sh_filter4", ws_("Shown3"), 'ws.Range("N2").Formula = "=1/3"', 'ws.Range("N3").Value = 123456789012#', 'ws.Range("N4").Formula = "=0.1+0.2"',
+  *[x for f in ("0.333333333", "0.333333333333333", "1.23457E+11", "123456789012", "0.3", "<>0.333333333")
+    for x in (f'ws.Range("N1:N6").AutoFilter 1, "{f}"', "S: Vis(ws)")], "ws.AutoFilterMode = False")
+T("TShow3", "sh_find", *SHOWN_SETUP, *[f'S: AddrOf(ws.Range("J2:J6").Find({q(w)}, LookIn:=xlValues, LookAt:=xlPart))' for w in ("($5", "1.2K", "5.0%", "$5.00")])
+SHEETS += [("Shown", [40], []), ("Shown2", [10] * 8, [[None, None, v] for v in (1234.5, "abc", True, None, None, "12", -0.4)]),
+           ("Shown3", [16] * 14, [[None] * 9 + [v, None, w, None, w] for v, w in zip(("K", 5, -5, 1234.5, 5, 0.05), ("L", 5, 6, 7, 8, 9), strict=True)])]
+
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

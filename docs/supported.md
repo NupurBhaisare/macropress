@@ -132,13 +132,22 @@ formats, protection, fills, cuts, `RemoveDuplicates` and worksheet functions lis
   columns, and its cells above keep theirs. Several cells with different formats read as `Null`, and rows and columns
   formatted whole count in `UsedRange`. `Locked` is set and read the same way. `NumberFormatLocal`, `Style` and an
   array of formats stop the run.
-- **`Text`** gives what the cell shows for text, for the General format, for plain number formats (`0.00`,
-  `#,##0.00`) and for percentages (`0%`, `0.00%`). It stops the run for any other format, and wherever the column's width would decide what shows:
-  Excel rounds a number that does not fit, or shows `####`. So it does for a number whose font, alignment or column
-  width changed (below).
+- **`Text`** gives what the cell shows, by the number formats below. It stops the run for any other format, for one
+  that fills its cell (`* `, as Excel's accounting formats have), and wherever the column's width would decide what
+  shows: Excel rounds a number that does not fit, or shows `####`. So it does for a number whose font, alignment or
+  column width changed (below).
+- **Numbers as text**, for `Text`, filters, `Find` and `TEXT`: General (11 characters at most, then rounded or with an
+  exponent: `0.333333333`, `1.23457E+11`), and formats of up to four sections (positive; negative; zero; text) with
+  conditions (`[>=1000]`) and colours, the digits `0`, `#` and `?`, commas between digits for thousands and after them
+  to divide by a thousand (`0.0,,"M"`), `%`, `E+00`, `"text"`, `\x`, `_x` (a space) and currency signs (`$`, `£`,
+  `[$€-407]`). Rounding is half away from zero, on 15 digits. A format of one section writes the minus itself, though
+  not on a number it shows as zero (`-0.001` under `0.00` is `0.00`); a section for negative numbers alone writes its
+  own or none. Formats of dates, times and fractions are not read yet, nor `[Color10]`.
 - **A filtered range**: a value, an array, a clear, a number format or a fill reaches only the rows the filter shows,
   as in Excel, and so does one cell copied over it; a block of cells pasted there lands whole. A filter matches the
-  text each cell shows (`1,250.00`, not `1250`), without regard to case or to the spaces around it.
+  text each cell shows (`1,250.00`, not `1250`), without regard to case or to the spaces around it. A wildcard finds
+  text alone, never a number (`*K` passes over a 1234.5 shown as `1.2K`), and `<>` compares a number by its value, so
+  `<>1.2K` keeps it. A filter for an amount with a `$` stops the run.
 
 ## Protection and hidden sheets
 
@@ -317,12 +326,12 @@ MATCH, MAX, MAXIFS, MEDIAN, MID, MIN, MINIFS, MINUTE, MOD, MODE, MODE.SNGL, MONT
 NETWORKDAYS.INTL, NOT, NOW, NPER, NPV, ODD, OFFSET, OR, PERCENTILE, PERCENTILE.EXC, PERCENTILE.INC, PI, PMT, POWER,
 PPMT, PRODUCT, PROPER, PV, QUARTILE, QUARTILE.EXC, QUARTILE.INC, QUOTIENT, RANK, RANK.AVG, RANK.EQ, REDUCE, REPLACE,
 REPT, RIGHT, ROUND, ROUNDDOWN, ROUNDUP, ROW, ROWS, SCAN, SEARCH, SECOND, SEQUENCE, SIGN, SLN, SMALL, SORT, SORTBY, SQRT,
-STDEV, STDEV.P, STDEV.S, STDEVP, SUBSTITUTE, SUBTOTAL, SUM, SUMIF, SUMIFS, SUMPRODUCT, SWITCH, SYD, T, TAKE, TEXTAFTER,
-TEXTBEFORE, TEXTJOIN, TEXTSPLIT, TIME, TOCOL, TODAY, TOROW, TRIM, TRUNC, TYPE, UNICHAR, UNICODE, UNIQUE, UPPER, VALUE,
-VAR, VAR.P, VAR.S, VARP, VLOOKUP, VSTACK, WEEKDAY, WEEKNUM, WORKDAY, WORKDAY.INTL, WRAPCOLS, WRAPROWS, XLOOKUP, XMATCH,
-XNPV, YEAR, YEARFRAC. Arithmetic, comparison and `&` operators, references to other sheets, defined names, whole rows
-and columns, ranges that end on a function's cells (`A1:INDEX(A:A,5)`), array constants (`{1,2;3,4}`), and dynamic
-arrays that spill (`=A1:A5*2`, `FILTER`, `SORT`, `SEQUENCE`) are all calculated.
+STDEV, STDEV.P, STDEV.S, STDEVP, SUBSTITUTE, SUBTOTAL, SUM, SUMIF, SUMIFS, SUMPRODUCT, SWITCH, SYD, T, TAKE, TEXT,
+TEXTAFTER, TEXTBEFORE, TEXTJOIN, TEXTSPLIT, TIME, TOCOL, TODAY, TOROW, TRIM, TRUNC, TYPE, UNICHAR, UNICODE, UNIQUE,
+UPPER, VALUE, VAR, VAR.P, VAR.S, VARP, VLOOKUP, VSTACK, WEEKDAY, WEEKNUM, WORKDAY, WORKDAY.INTL, WRAPCOLS, WRAPROWS,
+XLOOKUP, XMATCH, XNPV, YEAR, YEARFRAC. Arithmetic, comparison and `&` operators, references to other sheets, defined
+names, whole rows and columns, ranges that end on a function's cells (`A1:INDEX(A:A,5)`), array constants (`{1,2;3,4}`),
+and dynamic arrays that spill (`=A1:A5*2`, `FILTER`, `SORT`, `SEQUENCE`) are all calculated.
 
 **Ranges and arrays** are worked out as Excel works them out:
 
@@ -401,10 +410,12 @@ arrays that spill (`=A1:A5*2`, `FILTER`, `SORT`, `SEQUENCE`) are all calculated.
   `TRUE`, and are `#VALUE!` given a range of several cells in a formula that is not a dynamic array
   (`=EOMONTH(A1:A3,0)`), where other functions take the formula's own row of it.
 - **Text**: `FIND` (case counts, no wildcards), `SEARCH`, `SUBSTITUTE` (the nth searched for from the character after
-  each found: `=SUBSTITUTE("aaa","aa","b",2)` is "ab"), `REPLACE`, `REPT`, `EXACT`, `PROPER` (a letter after anything
-  but a letter in capitals: "It'S"), `TEXTJOIN`, `CLEAN`, `VALUE`, `N`, `T`, `UNICHAR` and `UNICODE`. `CHAR` and `CODE`
-  read codes 128 to 255 as Windows does (Windows-1252), where Excel for Mac reads them as Mac Roman. A result of more
-  than 32,767 characters is `#VALUE!`.
+  each found: `=SUBSTITUTE("aaa","aa","b",2)` is "ab"), `REPLACE`, `REPT`, `TEXT` (the number formats above, a fill
+  giving nothing; text that reads as a number is one, so `=TEXT("007","@")` is "7"; more than four sections is
+  `#VALUE!`; a format of dates is left for Excel), `EXACT`, `PROPER` (a letter after anything but a letter in
+  capitals: "It'S"), `TEXTJOIN`, `CLEAN`, `VALUE`, `N`, `T`, `UNICHAR` and `UNICODE`. `CHAR` and `CODE` read codes 128
+  to 255 as Windows does (Windows-1252), where Excel for Mac reads them as Mac Roman. A result of more than 32,767
+  characters is `#VALUE!`.
 - **Logic and information**: `IFS` (no condition that holds is `#N/A`), `SWITCH` (compared as `=` compares; then the
   default, or `#N/A`), `IFNA`, the `IS` functions, `ERROR.TYPE`, `TYPE` and `NA`.
 - **Statistics**: `MEDIAN`, `MODE` (the first value to reach the count), `LARGE` and `SMALL` (a k with a fraction is
@@ -464,7 +475,7 @@ each its own formula, and a relative reference that runs off the sheet comes rou
 `Formula` reads R1C1 text too where A1 style cannot (`=R1C1`). An A1 reference given to `FormulaR1C1`, which Excel
 turns into a name that cannot exist (`='A1'+1`), stops the run.
 
-A formula using any other function (`TEXT`, `IRR`, `CELL`, ...), or text that Excel would read by regional
+A formula using any other function (`CELL`, `INFO`, `FORECAST`, ...), or text that Excel would read by regional
 settings (a date, a currency sign) does not stop the run. It is saved without a value, for Excel to calculate, and the
 report names it (`FORMULA-NOT-EVALUATED`). A macro that then reads that formula's value does stop, since its value is
 unknown.

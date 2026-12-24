@@ -146,6 +146,17 @@ def test_a_name_read_from_the_cell_that_uses_it_is_not_guessed():
         _run(ctx, 'Debug.Print Range("moving").Value')
 
 
+def test_a_name_brings_no_format_to_a_formula():
+    book = Book.blank(("Data",))
+    book.find_sheet("Data").rows[1] = {1: Cell(45296.0, None, "yyyy-mm-dd"), 2: Cell(1.0, None, "0.00")}
+    book.names = {"day": [(None, "Data!$A$1")]}
+    vba = """Range("D1").Formula = "=day"
+    Range("D2").Formula = "=day+B1"
+    Range("D3").Formula = "=A1"
+    Debug.Print Range("D1").NumberFormat, Range("D2").NumberFormat, Range("D3").NumberFormat"""
+    assert _run(runtime.Context(book=book), vba) == ["General 0.00 yyyy-mm-dd"]
+
+
 def test_a_workbook_on_the_1904_date_system_is_refused(tmp_path):
     workbook = PARTS["xl/workbook.xml"].replace("<sheets>", '<workbookPr date1904="1"/><sheets>')
     path = _workbook(tmp_path / "in.xlsx", {**PARTS, "xl/workbook.xml": workbook})

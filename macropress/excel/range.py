@@ -113,7 +113,7 @@ class Range(VBAObject):
         self.r1, self.c1, self.r2, self.c2 = r1, c1, r2, c2
         self.group = group
         self.view = view
-        self.origin = origin  # the cell a formula written here is written for, when not the first: see MultiAreaRange
+        self.origin = origin  # the cell a write here is for, when not the first, and its format: see MultiAreaRange
 
     @property
     def rect(self):
@@ -194,7 +194,7 @@ class Range(VBAObject):
             for r1, c1, r2, c2 in areas:
                 self._write_array(value, r1, c1, r2, c2, plain)
             return
-        v, refused = default_value(value), False
+        v, refused, text = default_value(value), False, self._written_as_text()
         for area in areas:
             if self.sheet.protects() and self.sheet.locks(*area) is not False:
                 # a protected sheet: one value written over cells some of which are locked reaches the others
@@ -203,9 +203,9 @@ class Range(VBAObject):
                 for r in range(area[0], area[2] + 1):
                     for c in range(area[1], area[3] + 1):
                         if not self.sheet.locked_at(r, c):
-                            self._write(v, r, c, r, c, plain, self.origin)
+                            self._write(v, r, c, r, c, plain, text)
             else:
-                self._write(v, *area, plain, self.origin)
+                self._write(v, *area, plain, text)
         if refused:
             raise VBARuntimeError(1004, "The cell or chart you're trying to change is on a protected sheet")
 
@@ -235,27 +235,30 @@ class Range(VBAObject):
             start = r + 1
         return areas
 
-    def _write(self, v, r1, c1, r2, c2, plain=False, origin=None):
-        """Write one value to every cell of the rectangle; relative references of a formula move with each cell, from
-        the range's first cell (or `origin`)."""
+    def _first(self):
+        """The cell a value or a formula written to the range is written for."""
+        return self.origin[:2] if self.origin else (self.r1, self.c1)
+
+    def _written_as_text(self):
+        """Whether one value written to the range stays text in all of it: its first cell is formatted as Text, even
+        one a filter hides. If not, the others so formatted take the value as any cell does (recorded)."""
+        return (self.origin[2] if self.origin else self.sheet.format_at(self.r1, self.c1)) == TEXT
+
+    def _write(self, v, r1, c1, r2, c2, plain, text):
+        """Write one value to every cell of the rectangle, text as it is where `text` (see _written_as_text). A formula
+        is the range's first cell's: its relative references move with each other one, which take the format it brings
+        there."""
         if plain and isinstance(v, (dt.datetime, Decimal)):
             v = date_to_serial(v) if isinstance(v, dt.datetime) else float(v)
-        cell = None
+        as_text = self._as_text(v) if text else None
+        stored, formula, fmt = (as_text or None, None, None) if as_text is not None else self._to_cell(v)
+        if formula is not None and fmt is None:
+            fmt = self._format_brought(formula)
+        top, left = self._first()
         for r in range(r1, r2 + 1):
             for c in range(c1, c2 + 1):
-                as_text = self._as_text(v, r, c)
-                if as_text is not None:
-                    self.sheet.put(r, c, as_text or None)
-                    continue
-                if cell is None:
-                    cell = self._to_cell(v)
-                stored, formula, fmt = cell
-                if formula is not None:
-                    top, left = origin or (self.r1, self.c1)
-                    formula = shift_formula(formula, r - top, c - left)
-                    if fmt is None and self.sheet.format_at(r, c) is None:
-                        fmt = self._format_brought(formula)
-                self.sheet.put(r, c, stored, formula, fmt)
+                moved = formula if formula is None else shift_formula(formula, r - top, c - left)
+                self.sheet.put(r, c, stored, moved, fmt)
 
     def _write_array(self, arr, r1, c1, r2, c2, plain=False):
         if arr.bounds is None:
@@ -271,12 +274,13 @@ class Range(VBAObject):
                         v = arr.get([dims[0][0] + j])
                 except VBARuntimeError:
                     v = XLError("#N/A")
-                self._write(default_value(v), r, c, r, c, plain)
+                cell = Range(self.sheet, r, c, r, c)  # each cell is written on its own
+                cell._write(default_value(v), r, c, r, c, plain, cell._written_as_text())
 
-    def _as_text(self, v, r, c):
+    def _as_text(self, v):
         """What a cell formatted as Text holds after text or a date is written to it: the text as it is, never read
-        as a number, a date or a formula. None for any other cell or value."""
-        if not isinstance(v, (str, dt.datetime, Decimal)) or self.sheet.format_at(r, c) != TEXT:
+        as a number, a date or a formula. None for any other value."""
+        if not isinstance(v, (str, dt.datetime, Decimal)):
             return None
         if is_currency(v):
             raise VBANotImplemented("writing a Currency to a cell formatted as Text")
@@ -350,6 +354,8 @@ class Range(VBAObject):
             return self._assign(value, plain=False)  # Formula = 5, a Date or text: the same as Value
         self._single_sheet_target("writing formulas")
         self.sheet.check_merged(*self.rect)
+        if self._written_as_text():
+            return self._assign(text, plain=False)
         if r1c1 or written_r1c1(text[1:]):
             r1c1_formula = R1C1Formula(text[1:])
 
@@ -359,7 +365,7 @@ class Range(VBAObject):
             _check_formula(text[1:])
             kept = self._as_kept(text[1:], dynamic)
 
-            top, left = self.origin or (self.r1, self.c1)
+            top, left = self._first()
 
             def at(r, c):
                 return shift_formula(kept, r - top, c - left)
@@ -367,18 +373,15 @@ class Range(VBAObject):
         _check_formula(at(self.r1, self.c1))
         areas = self._written_areas()
         self._guard_contents(areas)
-        brought = {(r, c): self._format_brought(at(r, c)) for r1, c1, r2, c2 in areas for r in range(r1, r2 + 1)
-                   for c in range(c1, c2 + 1) if self.sheet.format_at(r, c) is None}  # fmt: skip
+        brought = self._format_brought(at(*self._first()))
         for r1, c1, r2, c2 in areas:
             for r in range(r1, r2 + 1):
                 for c in range(c1, c2 + 1):
-                    if self.sheet.format_at(r, c) == TEXT:
-                        self.sheet.put(r, c, text)  # a cell formatted as Text keeps the formula as text
-                    else:
-                        self.sheet.put(r, c, PENDING, at(r, c), brought.get((r, c)), dynamic=dynamic)
+                    self.sheet.put(r, c, PENDING, at(r, c), brought, dynamic=dynamic)
 
     def _format_brought(self, formula):
-        """The number format a General cell takes as `formula` is entered in it (see library.entered_format)."""
+        """The number format `formula`, as the first cell of the range reads it, brings to the cells it is written to
+        (see library.entered_format)."""
         book, sheet = self.sheet.book, self.sheet
 
         def format_of(node):
@@ -1572,10 +1575,10 @@ class MultiAreaRange(Range):
 
     # --- what reaches every area ---
     def _write_each(self, write):
-        """A write to each area in turn, a formula for the first cell of the first area (recorded)."""
+        """A write to each area in turn, for the first cell of the first area (recorded)."""
         if self.sheet.protects():
             raise VBANotImplemented("writing to a range of several areas on a protected sheet (unverified)")
-        first = self._areas[0][:2]
+        first = (*self._areas[0][:2], self.sheet.format_at(*self._areas[0][:2]))
         for area in self._areas:
             write(Range(self.sheet, *area, origin=first))
 

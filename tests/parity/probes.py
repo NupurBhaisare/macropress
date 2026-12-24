@@ -3488,6 +3488,76 @@ fmt_("TFmt6", "fm_read", *grid_(('"12"', '" 12 "', '"1,234.5"', '"5%"', '"1e3"',
 for k, (v, c) in enumerate((("0.125", "0E+0 0"), ("5", "0E+0.0"), ("-5", "0;E+0"), (D, "h AM/PM AM/PM"), ('"$5"', "0.00"), ('"1.2.3"', "0.00"), ('"1.30"', "hh:nn"), ('"5 %"', "0.00"), ('"-5%"', "0.00")), 1):
     T("TFmt7", f"fm_left{k}", f"S: Format({v}, {q(c)})")
 
+# ------------------------------------------------------------------------- the format a formula takes from what it reads
+# TK's row 1 is given these formats, and rows 1 to 3 the numbers 5 to 7: A General, B 0.00, C 0.0%, D a currency,
+# E and F dates, G a time, H a date in its second section. Each formula goes into a cell of the test's own column.
+TAKE_SET = [f'{W("TK")}.Range("{c}1:{c}3").NumberFormat = {q(f)}' for c, f in (
+    ("B", "0.00"), ("C", "0.0%"), ("D", "$#,##0.00"), ("E", "yyyy-mm-dd"), ("F", "d-mmm-yy"), ("G", "h:mm"), ("H", "0;d/m/yy"))]
+TAKE = {
+    "one": ["=B1", "=-C1", "=(E1)", "=D1+1", "=1+C1", "=1-E1", "=G1-1", "=A1", "=H1", "=B1*2", "=C1/2", "=E1^2", '=B1&""', "=C1%", "=E1>1"],
+    "two": ["=A1+B1", "=B1+A1", "=B1+C1", "=C1-B1", "=D1+E1", "=E1+D1", "=E1-F1", "=F1+E1", "=E1+G1", "=G1-E1", "=E1-F1+B1", "=B1+E1-F1", "=H1-E1", "=E1-H1", "=B1*C1"],
+    "range": ["=SUM(B1:D3)", "=MAX(A1:D3)", "=AVERAGE(D3:C1)", "=MIN(E:E)", "=SUM(B1:B3,C1)", "=SUM(A1,C1)", "=SUM(E1,F1)", "=MEDIAN(C1:C3)", "=SUM(TK!C1:C3)", "=SUM(A4,D1)", "=SUM(B3:B5)", "=SUM(B4:B5)"],
+    "keep": ["=ROUND(C1,0)", "=ROUND(1.5,B1)", "=ROUNDUP(D1,0)", "=ROUNDDOWN(D1,0)", "=INT(E1)", "=TRUNC(G1)", "=MOD(E1,2)", "=MOD(7,B1)", "=SUM(ROUND(C1,2),1)", "=ROUND(B1*2,1)", "=ROUND(B1+1,1)", "=-SUM(C1:C3)", "=SUM(B1:B3)/2"],
+    "none": ["=ABS(B1)", "=IF(TRUE,C1)", "=IFERROR(D1,0)", "=INDEX(C1:C3,2)", "=VLOOKUP(5,C1:D3,2,FALSE)", '=SUMIF(C1:C3,">0")', "=SUMPRODUCT(D1:D3)", "=CHOOSE(1,E1)", "=LARGE(C1:C3,1)", "=PRODUCT(B1:B3)", "=SUBTOTAL(9,D1:D3)", "=COUNT(C1:C3)", "=YEAR(E1)", "=N(E1)", "=OFFSET(C1,0,0)"],
+    "block": ["=B1*2+C1", "=C1+B1*2", "=SUM(B1*2)+C1", "=C1+SUM(B1*2)", "=E1+SUM(B1*2)", "=C1+ABS(B1*2)", "=E1+ABS(B1*2)", "=E1+ABS(B1*2)+C1", "=C1+ABS(B1*2)+D1", "=IF(B1>1,2,3)+C1", "=C1+IF(B1>1,2,3)", "=E1+IF(B1>1,2,3)", "=E1-F1+SUM(2*3)", "=5%+C1", "=SUM(5%)+C1"],
+    "after": ["=ABS(C1)+D1", "=D1+ABS(C1)", "=ABS(E1-F1)+B1", "=SUM(E1-F1)+B1", "=B1+ABS(SUM(2*3)+C1)", "=E1+ABS(SUM(2*3)+C1)", "=ABS(SUM(2*3)+C1)+D1", "=E1+F1+ABS(2*3)+B1", "=2*3+SUM(2*3)+B1", "=E1+ABS(F1)", "=E1+ABS(F1)-F1"],
+    "own": ["=DATE(2024,1,5)+PMT(0.1,2,3)", "=B1+PMT(0.1,2,3)", "=PMT(0.1,2,3)+C1", "=E1-TODAY()", "=C1+DATE(2024,1,2*2)", "=E1+PMT(0.1,2*2,3)", "=A1+PMT(0.1,2*2,3)", "=TIME(1,0,0)+B1", "=PMT(0.1,2,D1)*12", "=C1+NOW()"],
+}
+for n, (name, formulas) in enumerate(TAKE.items()):
+    column = "KLMNOPQRS"[n]
+    T("TTake", f"tk_{name}", *TAKE_SET, f'{W("TK")}.Range("A1:H3").Value2 = 5',
+      *[x for k, f in enumerate(formulas, 1) for x in (f'{W("TK")}.Range("{column}{k}").Formula = {q(f)}', f'S: {W("TK")}.Range("{column}{k}").NumberFormat')])
+# What the format makes of the value, and the ways a formula is written
+T("TTake", "tk_value", *TAKE_SET, f'{W("TK")}.Range("A1:H3").Value2 = 5',
+  *[x for k, f in enumerate(["=E1+1", "=D1+1", "=C1+1", "=D1*1", "=E1-F1", "=SUM(D1:D3)"], 1) for x in (f'{W("TK")}.Range("T{k}").Formula = {q(f)}', f'V: {W("TK")}.Range("T{k}").Value', f'S: {W("TK")}.Range("T{k}").Text')])
+T("TTake", "tk_ways", *TAKE_SET, f'{W("TK")}.Range("A1:H3").Value2 = 5', f'{W("TK")}.Range("U1:W2").Formula = "=B1"',
+  *[f'S: {W("TK")}.Range("{c}").NumberFormat' for c in ("U1", "V1", "W1", "W2")], f'{W("TK")}.Range("U4").FormulaR1C1 = "=R1C5"', f'S: {W("TK")}.Range("U4").NumberFormat',
+  f'{W("TK")}.Range("U5").Value = "=C1+1"', f'S: {W("TK")}.Range("U5").NumberFormat', f'{W("TK")}.Range("U6").Formula2 = "=D1"', f'S: {W("TK")}.Range("U6").NumberFormat',
+  f'{W("TK")}.Range("U7").Formula = "=C1"', f'{W("TK")}.Range("U7").Formula = "=B1"', f'S: {W("TK")}.Range("U7").NumberFormat',
+  f'{W("TK")}.Range("U8").NumberFormat = "0.000"', f'{W("TK")}.Range("U8").Formula = "=E1"', f'S: {W("TK")}.Range("U8").NumberFormat')
+TK = W("TK")
+FILL = f'{TK}.Range("A1:H3").Value2 = 5'
+T("TTake", "tk_corner", *[f'{TK}.Range("X{i}").Value2 = {i}' for i in range(1, 6)],
+  *[x for k, f in enumerate(["=SUM(X5:X1)", "=ROWS(X5:X1)", "=INDEX(X5:X1,1)", "=SUM($Y$2:X1)", "=SUM($Y1:X$2)", "=SUM(Y:X)", "=SUM(TK!Y5:X4)"], 1)
+    for x in (f'{TK}.Range("Z{k}").Formula = {q(f)}', f'V: {TK}.Range("Z{k}").Value2', f'S: {TK}.Range("Z{k}").Formula')])
+T("TTake", "tk_cross", *[f'{TK}.Range("X{i}").Value2 = {i}' for i in range(1, 6)],
+  f'{TK}.Range("Y1:Y5").Formula = "=SUM(X1:X$3)"', *[f'S: {TK}.Range("Y{i}").Formula' for i in (1, 3, 4, 5)], f'S: {TK}.Range("Y5").Value2',
+  f'{TK}.Range("Y1").Copy {TK}.Range("Z5")', f'S: {TK}.Range("Z5").Formula', f'{TK}.Range("Z1").Formula = "=SUM(X$3:X1)"',
+  f'{TK}.Range("Z1:Z4").FillDown', *[f'S: {TK}.Range("Z{i}").Formula' for i in (1, 4)],
+  f'{TK}.Range("W1").FormulaR1C1 = "=SUM(R3C24:RC24)"', f'S: {TK}.Range("W1").Formula', f'S: {TK}.Range("W1").FormulaR1C1')
+# A cell that has a format already: Excel's own formats for something else give way, a number's or one made by hand not
+OVER = {"0%": "D1 E1 B1 C1", "0.00%": "C1 F1 G1", "$#,##0.00_);[Red]($#,##0.00)": "D1 C1 F1 A1", "d-mmm-yy": "E1 F1 G1 D1", "h:mm": "G1 E1 C1", "0.00": "E1 D1", "0.0%": "E1 D1", "0.00E+00": "E1 B1", "# ?/?": "C1", "yyyy": "D1"}
+OVER = [(code, c) for code, cells in OVER.items() for c in cells.split()]
+for n in (0, 1):
+    T("TTake", f"tk_over{n + 1}", *TAKE_SET, FILL, *[x for k, (code, c) in enumerate(OVER[n * 13:n * 13 + 13], 20 + n * 15) for x in (
+        f'{TK}.Range("K{k}").NumberFormat = {q(code)}', f'{TK}.Range("K{k}").Formula = "={c}"', f'S: {TK}.Range("K{k}").NumberFormat')])
+# What a format is for, by the cell of Excel's own that it takes the place of: a percentage's (M) and a date's (N)
+KINDS = ["$0.00", "[$USD] #,##0.00", "0.0", "0%;0.00", "0.00;0%", "_(* #,##0.0_)", "0.0E+0", "# ?/2", "@", '"x"', '0.0"x"', "d/m;0", "0;d/m", "[h]:mm", "$0%", "[Red]0.0%", ";;;", "* 0%", "0.00_)"]
+for n in (0, 1, 2):
+    T("TTake", f"tk_kind{n + 1}", *[x for k, code in enumerate(KINDS[n * 7:n * 7 + 7], 20 + n * 7) for x in (
+        f'{TK}.Range("L{k}").NumberFormat = {q(code)}', f'{TK}.Range("L{k}").Value2 = 5', f'{TK}.Range("M{k}").NumberFormat = "0%"', f'{TK}.Range("N{k}").NumberFormat = "d-mmm-yy"',
+        f'{TK}.Range("M{k}:M{k}").Formula = "=L{k}"', f'{TK}.Range("N{k}").Formula = "=L{k}"', f'S: {TK}.Range("M{k}").NumberFormat', f'S: {TK}.Range("N{k}").NumberFormat')])
+# Several cells at once: the first one decides, for the format brought and for whether it all stays text
+def shown(*cells): return [x for c in cells for x in (f'S: {TK}.Range("{c}").Formula & " " & TypeName({TK}.Range("{c}").Value) & " " & {TK}.Range("{c}").NumberFormat',)]
+T("TTake", "tk_first", *TAKE_SET, FILL, f'{TK}.Range("P20:R20").Formula = "=D1"', *shown("P20", "Q20", "R20"), f'{TK}.Range("P21:R21").Value = "=A1"', *shown("P21", "Q21"),
+  f'{TK}.Range("Q22").NumberFormat = "0.000"', f'{TK}.Range("R22").NumberFormat = "0%"', f'{TK}.Range("P22:R22").Formula = "=F1"', *shown("P22", "Q22", "R22"),
+  f'{TK}.Range("P23,R23").Formula = "=C1"', *shown("P23", "R23"), f'{TK}.Range("P24:R24").FormulaR1C1 = "=R1C[-11]"', *shown("P24", "R24"))
+T("TTake", "tk_text1", *TAKE_SET, FILL, *[f'{TK}.Range("{c}").NumberFormat = "@"' for c in ("P30", "Q31", "P32", "Q33", "P34", "R35")],
+  f'{TK}.Range("P30:R30").Formula = "=F1"', *shown("P30", "Q30"), f'{TK}.Range("P31:R31").Formula = "=F1"', *shown("P31", "Q31"),
+  f'{TK}.Range("P32:R32").Value = "=F1"', *shown("Q32"), f'{TK}.Range("P33:R33").Value = "=B1"', *shown("P33", "Q33"),
+  f'{TK}.Range("P34,R34").Formula = "=F1"', *shown("P34", "R34"), f'{TK}.Range("P35,R35").Formula = "=F1"', *shown("P35", "R35"))
+T("TTake", "tk_text2", *[f'{TK}.Range("{c}").NumberFormat = "@"' for c in ("P40", "Q41", "Q42", "Q43", "P44", "Q45", "Q46", "P47", "Q48")],
+  f'{TK}.Range("P40:R40").Value = "5"', *shown("P40", "Q40"), f'{TK}.Range("P41:R41").Value = "5"', *shown("P41", "Q41"), f'{TK}.Range("P42:R42").Value = "5%"', *shown("Q42"),
+  f'{TK}.Range("P43:R43").Value = "1,234"', *shown("P43", "Q43"), f'{TK}.Range("P44:R44").Value = 5', *shown("P44"), f'{TK}.Range("P45:R45").Value = CCur(5)', *shown("Q45"),
+  f'{TK}.Range("P46:R46").Value = Array("5", "5", "5")', *shown("P46", "Q46"), f'{TK}.Range("P47:R47").Formula = "=SUM("', *shown("P47", "Q47"), f'{TK}.Range("P48:R48").Value = "abc"', *shown("Q48"))
+# Ranges a function makes, LET and LAMBDA
+T("TTake", "tk_made", *TAKE_SET, FILL,
+  *[x for k, f in enumerate(["=SUM(E1:INDEX(E1:E3,2))", "=C1+SUM(E1:INDEX(E1:E3,2))", "=SUM(E1:OFFSET(E1,1,0))+B1", "=C1+SUM(OFFSET(E1,0,0,2,1))", "=C1+SUM(TK!E1:TK!E3)"], 50)
+    for x in (f'{TK}.Range("K{k}").Formula = {q(f)}', f'S: {TK}.Range("K{k}").NumberFormat')])
+T("TTake", "tk_let", *TAKE_SET, FILL, *[x for k, f in enumerate(["=LET(a,B1,a)+C1", "=LET(a,B1,a)", "=C1+LET(a,B1*2,a+D1)", "=C1+LAMBDA(a,a*2)(E1)", "=E1+LAMBDA(a,a*2)(C1)", "=LAMBDA(a,a+1)(E1)+C1", "=C1+LAMBDA(a,a+1)(E1)", "=C1+LAMBDA(a,a*2)(E1)+B1"], 65)
+    for x in (f'{TK}.Range("K{k}").Formula2 = {q(f)}', f'S: {TK}.Range("K{k}").NumberFormat')])
+SHEETS += [("TK", [10] * 19 + [20] + [10] * 6, [])]
+
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

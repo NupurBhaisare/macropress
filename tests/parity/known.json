@@ -328,15 +328,36 @@
     "T_timecell": {
      "4": "[m/d/yyyy h:mm]"
     },
+    "T_tk_own": {
+     "1": "[m/d/yyyy]"
+    },
+    "T_wd_formats": {
+     "1": "[m/d/yyyy]",
+     "2": "[m/d/yyyy]",
+     "3": "[m/d/yyyy h:mm]",
+     "8": "[m/d/yyyy]"
+    },
     "T_wd_formats2": {
      "10": "[m/d/yyyy]",
      "13": "[m/d/yyyy]",
      "15": "[m/d/yyyy]"
     },
+    "T_wd_formats3": {
+     "1": "[m/d/yyyy]",
+     "2": "[m/d/yyyy]",
+     "4": "[m/d/yyyy]",
+     "5": "[m/d/yyyy]",
+     "12": "[m/d/yyyy]",
+     "14": "[m/d/yyyy]"
+    },
     "T_wd_formats4": {
      "7": "[m/d/yyyy]",
      "8": "[m/d/yyyy]",
      "9": "[m/d/yyyy]"
+    },
+    "T_wd_formats5": {
+     "11": "[m/d/yyyy]",
+     "14": "[m/d/yyyy h:mm]"
     },
     "T_wd_formats6": {
      "1": "[m/d/yyyy]",
@@ -367,35 +388,7 @@
      "2": 1004.0,
      "4": 1004.0,
      "5": "[Out]",
-     "6": "[Integer:303]"
-    }
-   }
-  },
-  {
-   "why": "The format a formula takes from the cells it reads. Entered in a General cell, =A1, =A1+1, =MAX(A1:A3), =SUM(A1:A3) and =AVERAGE(A1:A3) take the date format of A1; MacroPress gives the formats of DATE, TIME, NOW, TODAY, PMT, IRR and the like, and leaves a formula that calls none of them General (not modelled yet).",
-   "tests": {
-    "T_wd_formats": {
-     "1": "[m/d/yyyy]",
-     "2": "[m/d/yyyy]",
-     "3": "[m/d/yyyy h:mm]",
-     "8": "[m/d/yyyy]",
-     "10": "[General]",
-     "11": "[General]",
-     "15": "[General]"
-    },
-    "T_wd_formats3": {
-     "1": "[m/d/yyyy]",
-     "2": "[m/d/yyyy]",
-     "4": "[m/d/yyyy]",
-     "5": "[m/d/yyyy]",
-     "9": "[General]",
-     "12": "[m/d/yyyy]",
-     "14": "[m/d/yyyy]"
-    },
-    "T_wd_formats5": {
-     "11": "[m/d/yyyy]",
-     "12": "[General]",
-     "14": "[m/d/yyyy h:mm]"
+     "6": "[Integer:304]"
     }
    }
   },

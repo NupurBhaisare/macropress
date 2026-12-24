@@ -70,10 +70,6 @@ def area_text(r1, c1, r2, c2, absolute=True, row_absolute=None, column_absolute=
     return f"{a}:{dc}{col_letters(c2)}{dr}{r2}"
 
 
-# One end of a reference's area: a cell (A1), a column (A) or a row (1), each part with or without its $.
-_END = re.compile(r"(?:(\$?)([A-Za-z]{1,3}))?(?:(\$?)(\d+))?")
-
-
 def shift_formula(text, drow, dcol):
     """The formula with its relative references moved by (drow, dcol), as Excel moves them when it fills, pastes or
     sorts a formula. A reference is what the formula parser reads as one, so one on another sheet (Data!A1, 'My
@@ -91,7 +87,7 @@ def has_relative_reference(text):
     for kind, piece in _pieces(text):
         if kind in fx.REFERENCE_KINDS:
             for end in piece.rpartition("!")[2].split(":"):
-                cabs, col, rabs, row = _END.fullmatch(end).groups()
+                cabs, col, rabs, row = fx.END.fullmatch(end).groups()
                 if (col and not cabs) or (row and not rabs):
                     return True
     return False
@@ -103,7 +99,8 @@ def _pieces(text):
 
 
 def _move(ref, drow, dcol, formula):
-    """One reference moved: the relative column of each end by dcol, its relative row by drow."""
+    """One reference moved: the relative column of each end by dcol, its relative row by drow. An end that passes the
+    other changes places with it (A1:A$3 three rows down is A$3:A4)."""
 
     def off_sheet():
         return VBANotImplemented(
@@ -113,7 +110,7 @@ def _move(ref, drow, dcol, formula):
     head, bang, area = ref.rpartition("!")
     ends = []
     for end in area.split(":"):
-        cabs, col, rabs, row = (part or "" for part in _END.fullmatch(end).groups())
+        cabs, col, rabs, row = (part or "" for part in fx.END.fullmatch(end).groups())
         if col and not cabs and dcol:
             n = col_num(col) + dcol
             if not 1 <= n <= MAX_COL:
@@ -125,7 +122,7 @@ def _move(ref, drow, dcol, formula):
                 raise off_sheet()
             row = str(n)
         ends.append(cabs + col + rabs + row)
-    return head + bang + ":".join(ends)
+    return head + bang + fx.area_in_order(":".join(ends))
 
 
 # ---------------------------------------------------------------------------
@@ -145,7 +142,7 @@ def formula_to_r1c1(text, r, c):
         head, bang, area = piece.rpartition("!")
         ends = []
         for end in area.split(":"):
-            cabs, col, rabs, row = _END.fullmatch(end).groups()
+            cabs, col, rabs, row = fx.END.fullmatch(end).groups()
             rows = (f"R{row}" if rabs else _offset("R", int(row) - r)) if row else ""
             cols = (f"C{col_num(col)}" if cabs else _offset("C", col_num(col) - c)) if col else ""
             ends.append(rows + cols)
@@ -290,7 +287,7 @@ def _edge_moved_along(ref, cut, dr, dc):
 
 
 def _moved_end(end, dr, dc):
-    cabs, col, rabs, row = (part or "" for part in _END.fullmatch(end).groups())
+    cabs, col, rabs, row = (part or "" for part in fx.END.fullmatch(end).groups())
     return cabs + (col_letters(col_num(col) + dc) if col else "") + rabs + (str(int(row) + dr) if row else "")
 
 

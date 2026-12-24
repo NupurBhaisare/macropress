@@ -1,6 +1,7 @@
 """Number formats: the ones Excel knows by number, what VBA reads from a cell that has one, and which format a
 write leaves in a cell that already has one. Checked against Excel (tests/parity)."""
 
+import functools
 import re
 
 from .errors import VBANotImplemented, VBARuntimeError
@@ -59,6 +60,8 @@ def builtin_code(format_id):
 
 # What a number format shows as it stands: "text", [colour] or [condition], an escaped \\x, a _x space, a *x fill.
 _LITERALS = re.compile(r'"[^"]*"|\[[^\]]*\]|\\.|_.|\*.')
+_SECTIONS = re.compile(rf"(?:{_LITERALS.pattern}|[^;])+")
+_FIRST_SECTION = re.compile(rf"(?:{_LITERALS.pattern}|[^;])*")
 _DATE_PARTS = re.compile(r"y+|d+|m+|h+|s+", re.I)
 
 
@@ -92,6 +95,13 @@ def is_date_format(code):
     return False
 
 
+def has_a_date(code):
+    """Whether any section of a format shows a day, a month or a year (0;d/m/yy, e): what counts as a date where a formula
+    takes the format of a cell it reads, though VBA reads the value by the first section alone (is_date_format)."""
+    sections = _SECTIONS.findall(code)
+    return any(is_date_format(section) or re.search(r"(?i)e(?![+-])", _letters(section)) for section in sections)
+
+
 def is_time_format(code):
     """Whether a format shows a time of day and no date (h:mm, h:mm:ss AM/PM): what a fill counts on by hours."""
     if not code or code in ("General", TEXT) or is_date_format(code):
@@ -123,16 +133,46 @@ _KINDS = {"currency": (5, 6, 7, 8), "percent": (9, 10), "scientific": (11, 48), 
 KIND = {BUILTIN_FORMATS[i]: kind for kind, ids in _KINDS.items() for i in ids}
 
 
+@functools.lru_cache(maxsize=1024)
+def kind_of(code):
+    """What a format is for, by its first section: one of the kinds above, "text" when it writes no number of its own
+    (@, General" kg", ;;;), or None for a plain number (0.00), which one with a currency sign other than the regional
+    settings' written bare is too (£0.00). Worked out from what Excel does with some 120 codes."""
+    if code in KIND:
+        return KIND[code]
+    first = _FIRST_SECTION.match(code).group()
+    signs = [t for t in _LITERALS.findall(first) if t[0] in "[*"]
+    bare = re.sub(r"(?i)am/pm|a/p|(?<=s)\.0+", "", _letters(code))
+    currency = "$" in bare or any(re.match(r"\[\$[^\]-]", t) for t in signs)
+    fill = any(t[0] == "*" for t in signs)
+    if "general" in bare.lower():
+        return "currency" if currency else "text"
+    if "@" in bare:
+        return "text"
+    if re.search(r"(?i)[ymdhs]|e(?![+-])", bare):
+        return "date" if has_a_date(first) else "time"
+    if not re.search(r"[0#?]", bare):
+        return "text"
+    if currency:
+        return "accounting" if fill else "currency"
+    if re.search(r"(?i)e[+-]", bare):
+        return "scientific"
+    return "fraction" if "/" in bare else "percent" if "%" in bare else "accounting" if fill else None
+
+
 def after_entry(cell, entry):
     """The number format a cell has after a write: `cell` is the one it had, `entry` the one the value brings (a
-    Date's m/d/yyyy, the 0% of "5%"; None for a plain number or text). None stands for General."""
+    Date's m/d/yyyy, the 0% of "5%", what a formula takes from the cells it reads; None for a plain number or text).
+    None stands for General. A cell formatted as Text here is one that takes a value all the same: a cell that is not
+    the first of the range written."""
     if entry is None or entry == cell:
         return cell
     if cell is None:
         return entry
-    if entry not in KIND:
+    kind = kind_of(entry)
+    if kind is None:
         return cell  # the #,##0 of "1,234": only a General cell takes it
-    return entry if cell in KIND and KIND[cell] != KIND[entry] else cell
+    return entry if cell == TEXT or KIND.get(cell, kind) != kind else cell
 
 
 # --- a format code a macro gives (Range.NumberFormat = "...")

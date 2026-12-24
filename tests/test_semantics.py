@@ -799,9 +799,70 @@ class ExcelModel(Runner):
         # a rate Excel finds by trial stops within its tolerance, where its digits are its own: not guessed
         with self.assertRaisesRegex(VBANotImplemented, "could not be calculated"):
             self.prints('Range("A1").Formula = "=IRR({-100,30,40,50})"\nx = Range("A1").Value')
-        # nor is the format of a date and a currency added up
-        with self.assertRaisesRegex(VBANotImplemented, "number format Excel gives"):
-            self.prints('Range("A1").Formula = "=DATE(2024,1,1)+PMT(0.1,10,1000)"')
+
+    def test_a_formula_takes_the_format_of_what_it_reads(self):
+        body = (
+            'Range("A1").NumberFormat = "yyyy-mm-dd"\nRange("B1").NumberFormat = "0.00%"\nRange("C1").NumberFormat = "0.000"\n'
+            'Range("A1:C2").Value = 5\nRange("A2").NumberFormat = "d/m/yy"\n'
+            'For Each f In Array({})\nRange("E1").Clear\nRange("E1").Formula = "=" & f\n'
+            's = s & " " & Range("E1").NumberFormat\nNext\nDebug.Print Mid(s, 2)'
+        )
+
+        def formats(*formulas):
+            return self.prints(body.format(", ".join(f'"{f}"' for f in formulas)))[0].split(" ")
+
+        # the first format met, General giving way to it; the first cell of a range
+        self.assertEqual(formats("A1", "D1+B1-A1", "-C1+1", "SUM(B1:C2)", "MAX(D1:C2)", "MOD(D1,C1)"),
+                         ["yyyy-mm-dd", "0.00%", "0.000", "0.00%", "0.000", "0.000"])  # fmt: skip
+        # two dates give none, and nothing after them does; a function's own format counts as one met
+        self.assertEqual(formats("A1-A2", "A1-A2+B1", "B1+A1-A2", "A1-DATE(2024,1,1)", "DATE(2024,1,1)+PMT(1,2,3)"),
+                         ["General", "General", "0.00%", "General", "m/d/yyyy"])  # fmt: skip
+        # * and the like block what is before and after them, up to the end of the function they are in
+        self.assertEqual(formats("B1*2", "B1*2+C1", "C1+B1*2", "SUM(B1*2)+C1", "C1+SUM(B1*2)", "C1&1", "C1%", "C1>1"),
+                         ["General", "General", "General", "0.000", "General", "General", "General", "General"])  # fmt: skip
+        # a function that keeps no format forgets what it read, but not what came before it
+        self.assertEqual(formats("ABS(B1)", "ABS(B1)+C1", "C1+ABS(B1)", "C1+ABS(B1*2)", "A1+ABS(B1*2)", "IF(1,B1)"),
+                         ["General", "0.000", "0.000", "General", "yyyy-mm-dd", "General"])  # fmt: skip
+
+    def test_a_formula_changes_a_format_of_excels_own_for_something_else(self):
+        body = (
+            'Range("A1").NumberFormat = "yyyy-mm-dd"\nRange("B1").NumberFormat = "0.0"\nRange("A1:B1").Value = 5\n'
+            'For Each f In Array("0%", "0.0%", "0.00", "d-mmm-yy", "h:mm")\nFor Each c In Array("A1", "B1")\n'
+            'Range("E1").NumberFormat = f\nRange("E1").Formula = "=" & c\ns = s & " " & Range("E1").NumberFormat\n'
+            "Next\nNext\nDebug.Print Mid(s, 2)"
+        )
+        self.assertEqual(
+            self.prints(body), ["yyyy-mm-dd 0% 0.0% 0.0% 0.00 0.00 d-mmm-yy d-mmm-yy yyyy-mm-dd h:mm"]
+        )  # fmt: skip
+
+    def test_the_first_cell_of_a_range_decides_for_what_is_written_to_it(self):
+        body = (
+            'Range("A1").NumberFormat = "0.0"\nRange("B1").NumberFormat = "0.00"\nRange("A1:C1").Value = 5\n'
+            'Range("A2:C2").Formula = "=A1"\nRange("A3,B4").NumberFormat = "@"\n'
+            'Range("A3:B3").Formula = "=A1"\nRange("A4:B4").Value = "5"\n'
+            'Debug.Print Range("B2").NumberFormat, Range("C2").NumberFormat\n'
+            'For Each c In Range("A3:B4")\nDebug.Print c.Formula, TypeName(c.Value), c.NumberFormat\nNext'
+        )
+        self.assertEqual(
+            [line.split() for line in self.prints(body)],
+            [["0.0", "0.0"], ["=A1", "String", "@"], ["=A1", "String", "General"], ["5", "Double", "General"],
+             ["5", "Double", "@"]],
+        )  # fmt: skip
+
+    def test_a_formula_may_name_a_range_from_any_corner(self):
+        body = (
+            "For i = 1 To 5\nCells(i, 1).Value = i\nCells(i, 2).Value = i * 10\nNext\n"
+            'Range("D1").Formula = "=SUM(B1:A2)"\nRange("D2").Formula = "=SUM(A5:A1)"\nRange("D3").Formula = "=SUM(B:A)"\n'
+            'Range("D4").Formula = "=ROWS(A5:A1)"\nRange("D5").Formula = "=VLOOKUP(3,B5:A1,2,FALSE)"\n'
+            "Cells(2, 1).Value = 102\n"
+            'Debug.Print Range("D1").Value, Range("D2").Value, Range("D3").Value, Range("D4").Value, Range("D5").Value'
+        )
+        self.assertEqual(self.prints(body), ["133 115 265 5 30"])
+        fill = (
+            'Range("A1:A5").Value = 1\nRange("B1:B4").Formula = "=SUM(A$3:A1)"\n'
+            'For i = 1 To 4\nDebug.Print Range("B" & i).Formula, Range("B" & i).Value\nNext'
+        )
+        self.assertEqual(self.prints(fill), ["=SUM(A1:A$3) 3", "=SUM(A2:A$3) 2", "=SUM(A3:A$3) 1", "=SUM(A$3:A4) 2"])
 
     def test_worksheet_functions_from_vba_answer_as_excel_does(self):
         body = (

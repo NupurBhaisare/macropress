@@ -20,7 +20,7 @@ split into eight groups. Each can be built, checked against Excel and released b
 | 1 | [First lines of a recorded macro](#1-the-first-lines-of-a-recorded-macro) | `.Font`, unless told to pass over it (1.1 to 1.5 are done) | nothing | small, five pieces |
 | 2 | [Worksheet functions](#2-worksheet-functions) | nothing known (2.1 to 2.6 are done, `TEXT` by 4.1 and 4.2) | nothing | large, ships in slices |
 | 3 | [Finding and collecting](#3-finding-and-collecting) | `Scripting.Dictionary` (the rest is done) | nothing (a Windows recording for `Dictionary`) | medium |
-| 4 | [Numbers as text](#4-numbers-as-text) | `=A1+1` of a date, read with `Text` (4.1 to 4.3 are done) | 1 | medium |
+| 4 | [Numbers as text](#4-numbers-as-text) | nothing known (4.1 to 4.4 are done) | 1 | medium |
 | 5 | [Appearance](#5-appearance) | `Font`, `Interior`, `Borders`, `ColumnWidth`, `Merge` | 1, 4 | large |
 | 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Rows.Delete`, `Insert`, `Sheets.Add`, `Sheets.Copy` | 3 for filtered deletes, 5 for copies | very large |
 | 7 | [Other workbooks and files](#7-other-workbooks-and-files) | `Workbooks.Open`, `SaveAs`, `Open … For Output`, Outlook | 4, 5, 6 | very large |
@@ -404,6 +404,12 @@ earlier one; half a second is added to a time and the rest cut off, in Double; a
 of a leap year's first week, when it falls in December, is said to be in week 53. Left open: places after an exponent,
 hours with two `AM/PM`, and text the machine's settings decide (`"$5"`, `"1.2.3"`).
 
+4.4 done, worked out from Excel's formats for some 138,000 formulas. What it settled: Excel goes through a formula in
+the order it works it out, carrying one format along, and the first one met stays (`=A1+B1` takes A1's); a date alone
+gives way, to a second date, which leaves none; `*`, `/`, `^`, `&`, `%`, `@` and comparisons block it, before and after
+them, up to the end of the function they are in; `SUM`, `ROUND` and nine more hand it on, and any other function puts
+back the one carried when it began. A format counts as a date when any of its sections shows a day, a month or a year.
+
 - **Sections**: positive; negative; zero; text. Conditions (`[>=100]`). Colours, which text ignores. A format with
   one section adds the minus sign; one with a negative section does not.
 - **Digits**: `0`, `#`, `?`; a comma between them for thousands; *a comma after them divides by a thousand*
@@ -421,12 +427,6 @@ hours with two `AM/PM`, and text the machine's settings decide (`"$5"`, `"1.2.3"
 - **`Format()`** is its own dialect: `n` for minutes, named formats (`"Currency"`, `"Percent"`, `"Short Date"`,
   `"Yes/No"`), `q`, `w`, `ww`, `y`, and `<`, `>`, `@`, `&`, `!` for text. Named formats and separators go by US
   settings.
-- **The format a formula takes from the cells it reads.** Entered in a General cell, `=A1`, `=A1+1`, `=MAX(A1:A3)`,
-  `=SUM(A1:A3)` and `=AVERAGE(A1:A3)` take A1's format (checked for a date), `=A1*1`, `=A1-A2` and `=A1+A2` of two
-  dates do not. MacroPress gives the formats of `DATE`, `PMT` and the functions 2.4 settled, and leaves the rest
-  General, so `Value` of such a cell is a `Double` where Excel gives a `Date` or a `Currency`. **Probe** other formats
-  (`0.00`, percentages, currencies) through `+`, `*` and the functions that keep a format, and where two cells read
-  have different ones.
 
 ## 5. Appearance
 

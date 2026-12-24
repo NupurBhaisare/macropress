@@ -452,14 +452,19 @@ and dynamic arrays that spill (`=A1:A5*2`, `FILTER`, `SORT`, `SEQUENCE`) are all
   hidden columns count. `AGGREGATE` takes its 19 functions and 8 options, and an array it works out
   (`=AGGREGATE(15,6,A1:A9/(B1:B9="x"),1)`). Hiding or showing a row, or filtering, makes them, and what reads them,
   stale, as a change to a cell they read does.
-- **A formula's number format.** Entered in a General cell, a formula takes the format of the function its value comes
-  from, as in Excel: `DATE` and `TODAY` a date, `NOW` a date and time, `TIME` a time, `PMT`, `PV`, `FV`, `NPV` and the
-  like a currency, `IRR` and `RATE` a percentage, so that `Value` reads a `Date` or a `Currency`. `ROUND`, `MAX`, `SUM`
-  and a few more keep the format of what they are given, as do `+` and `-` (a date and a number make a date, two
-  dates the days between, General); `IF`, `ABS`, `YEAR`, `*` and `/` give none. A cell with a format of its own keeps
-  it. Where Excel's choice is not known (`=DATE(2024,1,1)+PMT(...)`) writing the formula stops the run. A formula that
-  calls none of these functions stays General, where Excel may give it the format of a cell it reads (`=A1+1`): not
-  modelled yet.
+- **A formula's number format.** Entered in a General cell, a formula takes a format from what it reads, as in Excel, so
+  that `Value` reads a `Date` or a `Currency`: the first one met, going through the formula from left to right. That is
+  the format of a cell (of a range, its first cell), or a function's own: `DATE` and `TODAY` a date, `NOW` a date and
+  time, `TIME` a time, `PMT`, `PV`, `FV`, `NPV` and the like a currency, `IRR` and `RATE` a percentage. So `=A1`,
+  `=A1+1`, `=1-A1`, `=A1+B1`, `=SUM(A1:A9)` and `=ROUND(A1,2)` take A1's; `+`, `-`, `SUM`, `AVERAGE`, `MAX`, `MIN`,
+  `MEDIAN`, `MOD`, `INT`, `TRUNC` and the `ROUND`s are the only ones that keep a format. Two dates make none (`=A1-A2`
+  is a count of days). `*`, `/`, `^`, `&`, `%` and a comparison make none either, and take away what stands around them
+  (`=A1*2+B1` is General), up to the end of the function they are in (`=SUM(A1*2)+B1` takes B1's). Any other function
+  (`IF`, `ABS`, `VLOOKUP`, `SUMIF`) gives none: `=ABS(A1)` is General and `=ABS(A1)+B1` takes B1's. A name and a
+  table's column give none, whatever they stand for. A cell that has a format already changes it as it does for a value:
+  one of Excel's own percentages, currencies, dates and the like gives way to a format for something else (a date into
+  `0%`), a plain number format (`0.00`) or one made by hand does not. A formula written to several cells at once gives
+  them all the format it brings to the first.
 
 **The newer functions** answer as Excel does (group 2.6 of the [roadmap](roadmap.md)):
 

@@ -14,7 +14,7 @@ from decimal import ROUND_DOWN, ROUND_UP, Decimal, localcontext
 from . import entry, formula as fx
 from .errors import VBANotImplemented
 from .formula import Array, XLError, _Err, finite, num, text, truth
-from .numfmt import BUILTIN_FORMATS, is_date_format, is_time_format
+from .numfmt import BUILTIN_FORMATS, has_a_date
 from .showing import is_no_date, section_count, shown, shown_of_text
 from .values import LAST_DAY as _LAST, calendar_day as _calendar, fifteen
 
@@ -1475,93 +1475,73 @@ def _check_filtered(rect, skip_hidden):
 
 
 # ------------------------------------------------------------------------------------------ the format a formula brings
-# As a formula is entered in a General cell, Excel gives the cell a number format from the function its value comes
-# from: DATE a date, PMT a currency, IRR a percentage. ROUND, MAX, SUM and a few more keep the format of what they are
-# given, and so do + and - (a date and a number make a date, two dates a count of days: General) and the minus sign;
-# IF, CHOOSE, ABS, YEAR, *, / and the like give none. A cell with a format of its own keeps it. MacroPress works this
-# out for formulas that call a function with a format of its own, and stops where Excel's choice is not known; one
-# that calls none stays General, where Excel may give it the format of a cell it reads (not modelled yet).
+# As a formula is entered, Excel offers the cell a number format out of the formula: that of a cell it reads, or that of
+# a function with one of its own (DATE a date, PMT a currency, IRR a percentage). A General cell takes it; which others
+# do, numfmt.after_entry says. Excel goes through the formula in the order it works it out, carrying one format along:
+# - the first format met is the one carried, whatever comes after it: =A1+B1 and =SUM(A1,B1) take A1's, or B1's when A1
+#   is General. Only a date gives way: met by a second date it is no format at all, nor is anything after it one;
+# - * / ^ & % @ and a comparison block it: nothing before them counts, nor anything after them (=A1*2+B1 is General);
+#   so does the : of a range whose ends are not both cells (A1:INDEX(A:A,5));
+# - a name and a table's column bring none, whatever they stand for;
+# - a function ends a block that began inside it, so that =SUM(A1*2)+B1 takes B1's format. SUM, ROUND and the others
+#   that keep a format hand on what is carried; any other function forgets what it was given, and the format carried
+#   when it began is carried again (=ABS(A1)+B1 takes B1's), or its own, if it has one and none was carried.
+# The rules were worked out from some 138,000 formulas asked of Excel, and give the format of every one of them that
+# MacroPress can read.
 _CURRENCY, _PERCENT = BUILTIN_FORMATS[8], BUILTIN_FORMATS[9]
 _OWN_FORMATS = {"DATE": BUILTIN_FORMATS[14], "TODAY": BUILTIN_FORMATS[14], "NOW": BUILTIN_FORMATS[22],
-                "TIME": BUILTIN_FORMATS[18], "IRR": _PERCENT, "RATE": _PERCENT,
-                **{name: _CURRENCY for name in ("PMT", "IPMT", "PPMT", "PV", "FV", "NPV", "SLN", "SYD", "DB", "DDB")}}  # fmt: skip
-_KEEP_FORMAT = {"ROUND", "ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "MAX", "MIN", "SUM", "AVERAGE", "MEDIAN"}
-# (SECOND, DAYS360 and the .INTL two are counted with HOUR, DAYS, NETWORKDAYS and WORKDAY, which were checked)
-_NO_FORMAT = set(
-    """IF IFERROR IFNA CHOOSE ABS CEILING TEXT DATEDIF EDATE EOMONTH YEAR MONTH DAY WEEKDAY HOUR MINUTE SECOND NETWORKDAYS
-    NETWORKDAYS.INTL WORKDAY WORKDAY.INTL WEEKNUM ISOWEEKNUM YEARFRAC DAYS DAYS360 NPER XNPV XIRR""".split()
-)
-
-
-class _Unknown(Exception):
-    pass
+                "TIME": BUILTIN_FORMATS[18], "IRR": _PERCENT, "MIRR": _PERCENT, "RATE": _PERCENT,
+                **{f: _CURRENCY for f in "PMT IPMT PPMT PV FV NPV SLN SYD DB DDB VDB".split()}}  # fmt: skip
+_KEEP_FORMAT = {"ROUND", "ROUNDUP", "ROUNDDOWN", "TRUNC", "INT", "MOD", "MAX", "MIN", "SUM", "AVERAGE", "MEDIAN"}
+_BLOCKED, _DATES = "(blocked)", "(two dates)"  # what is carried after an operator that blocks, and after two dates
 
 
 def entered_format(text, format_of):
-    """The number format a General cell takes as the formula `text` (without its =) is entered in it; None for
-    General. format_of(node) gives the format of the first cell of a reference. VBANotImplemented where Excel's choice
-    is not known."""
-    upper = text.upper()
-    if not any(name in upper for name in _OWN_FORMATS):
-        return None
-    tree = fx.parse(text)
-    if not _OWN_FORMATS.keys() & fx.function_names(tree):
-        return None
+    """The number format a cell is offered as the formula `text` (without its =) is entered in it; None for
+    General. format_of(node) gives the format of the first cell of a reference, None for General. A formula MacroPress
+    cannot read brings none: reading what it comes to is what stops."""
     try:
-        return _format_of(tree, format_of)
-    except _Unknown:
-        raise VBANotImplemented(f"the number format Excel gives ={text} as it is entered") from None
+        tree = fx.parse(text)
+    except VBANotImplemented:
+        return None
+    carried = _carried(tree, None, format_of)
+    return None if carried in (_BLOCKED, _DATES) else carried
 
 
-def _format_of(node, format_of):
+def _carried(node, carried, format_of):
+    """The format carried after a part of a formula, from the one carried before it (see above)."""
     kind = node[0]
-    if kind in ("ref", "name", "range"):
-        return format_of(node)
+    if kind == "ref":
+        return _met(carried, format_of(node))
     if kind in ("paren", "neg"):
-        return _format_of(node[1], format_of)
+        return _carried(node[1], carried, format_of)
     if kind == "bin":
-        op = node[1]
-        if op in ("&", "=", "<>", "<", ">", "<=", ">="):
-            return None
-        a, b = _format_of(node[2], format_of), _format_of(node[3], format_of)
-        if op in ("+", "-"):
-            return _sum_format(op, a, b)
-        if op in ("*", "/") and all(f is None or f in (_CURRENCY, _PERCENT) or is_date_format(f) or is_time_format(f)
-                                    for f in (a, b)):  # fmt: skip
-            return None
-        raise _Unknown
-    if kind == "func":
-        name, args = node[1], node[2]
-        if name in _OWN_FORMATS:
-            return _OWN_FORMATS[name]
-        if name in _NO_FORMAT:
-            return None
-        formats = [_format_of(a, format_of) for a in args]
-        given = {f for f in formats if f is not None}
-        if not given:
-            return None
-        if name == "MOD" and formats[0] is not None and formats[1:] == [None]:  # MOD(NOW(),1): the time of day
-            return formats[0]
-        if name in _KEEP_FORMAT and len(given) == 1:
-            return given.pop()
-        raise _Unknown
-    if kind in ("pct", "at"):
-        raise _Unknown
-    return None  # a number, text, TRUE, an error or an array constant
+        after = _carried(node[3], _carried(node[2], carried, format_of), format_of)
+        return after if node[1] in ("+", "-") else _BLOCKED
+    if kind in ("pct", "at", "range"):
+        return _BLOCKED
+    if kind in ("func", "call"):
+        after = carried
+        for part in fx.children(node) if kind == "func" else (*node[2], node[1]):  # a LAMBDA after what it is given
+            after = _carried(part, after, format_of)
+        if after == _BLOCKED and carried != _BLOCKED:
+            after = None
+        name = node[1] if kind == "func" else None
+        if name in _KEEP_FORMAT or not (carried is None or _is_date(carried)):
+            return after
+        return _met(carried, _OWN_FORMATS.get(name))
+    return carried  # a number, text, TRUE, an error, an array constant, an argument left out, a name, a table's column
 
 
-def _sum_format(op, a, b):
-    if b is None:
-        return a  # DATE(...)+1, TODAY()-1, PMT(...)+1
-    if a is None:
-        if is_date_format(b):
-            return b  # 1+DATE(...), 1-DATE(...)
-        raise _Unknown
-    if is_date_format(a) and is_date_format(b):
-        return None  # two dates: the days between, or a sum that is no date
-    if (is_date_format(a) and is_time_format(b)) or (is_time_format(a) and (is_time_format(b) or op == "-")):
-        return a  # DATE(...)+TIME(...), TIME(...)+TIME(...), TIME(...)-DATE(...)
-    raise _Unknown
+def _met(carried, fmt):
+    """What is carried once a cell or a function with the format `fmt` is met."""
+    if carried is None or fmt is None:
+        return fmt if carried is None else carried
+    return _DATES if _is_date(carried) and _is_date(fmt) else carried
+
+
+def _is_date(carried):
+    return carried not in (_BLOCKED, _DATES) and has_a_date(carried)
 
 
 # ------------------------------------------------------------------------------------------------------ registration

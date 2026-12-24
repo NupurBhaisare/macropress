@@ -124,11 +124,21 @@ The first public release.
   numbers, dates or text, the named formats (`"Currency"`, `"Percent"`, `"Medium Date"`, `"Yes/No"`), sections, and the
   first day and first week of the year, where it took 20 or so format strings. What it cannot be sure of still stops
   the run ([docs/supported.md](docs/supported.md)).
+- **The format a formula takes from what it reads** ([roadmap](docs/roadmap.md), 4.4), worked out from the formats
+  Excel gave some 138,000 formulas. `=A1+1` and `=SUM(A1:A9)` entered in a General cell take A1's format, so that
+  `Value` reads a `Date` or a `Currency`, where they stayed General; `=A1*2` and `=ABS(A1)` stay General, and two
+  different formats no longer stop the run. A cell with a format for something else changes it, as it does for a value.
 
 ### Fixed
 
 Found by running those macros in both Excel and MacroPress and comparing every answer.
 
+- **Ranges named backwards in a formula** (`=SUM(B9:A1)`) were taken as empty: the sum was 0. They are the same cells
+  from any corner, and `Formula` gives them back in order (`=SUM(A1:B9)`), also after a fill makes one end pass the
+  other.
+- **One value or formula written to several cells, some formatted as Text**: each cell went by its own format. Excel
+  goes by the first cell of the range: formatted as Text, all of them hold the text (`Range("A1:C1").Value = "5"`); if
+  not, the others take the number or the formula.
 - **Filters on numbers**: a wildcard found numbers by the text they show (`1*` a 1250), and `<>` left out a number that
   showed the text given. Excel's wildcards find text alone, and its `<>` goes by a number's value.
 - **Dates before 1900 with a time** were read a day out: -1.25 is 29 December 1899, 06:00, where it gave 28 December,

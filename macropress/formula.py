@@ -35,6 +35,23 @@ _TOKEN = re.compile(
     re.VERBOSE,
 )
 REFERENCE_KINDS = ("ref", "colref", "rowref")
+# One end of a reference's area: a cell (A1), a column (A) or a row (1), each part with or without its $.
+END = re.compile(r"(?:(\$?)([A-Za-z]{1,3}))?(?:(\$?)(\d+))?")
+
+
+def area_in_order(area):
+    """An area as Excel writes it, from its top left corner to its bottom right one, each column and row with its own $:
+    D$5:C1 is C1:D$5."""
+    if ":" not in area:
+        return area
+    (a_abs, a_col, a_fix, a_row), (b_abs, b_col, b_fix, b_row) = (END.fullmatch(e).groups("") for e in area.split(":"))
+    cols, rows = [a_abs + a_col, b_abs + b_col], [a_fix + a_row, b_fix + b_row]
+    if (len(a_col), a_col.upper()) > (len(b_col), b_col.upper()):
+        cols.reverse()
+    if int(a_row or 0) > int(b_row or 0):
+        rows.reverse()
+    return f"{cols[0]}{rows[0]}:{cols[1]}{rows[1]}"
+
 
 # Text no token reads that holds no reference either: a [table column] or [other workbook], and a 'quoted sheet' name
 # before a defined name. Taken whole, no part of it is ever read as a reference.
@@ -149,7 +166,7 @@ def _parameters_marked(text):
             return mark(node)
         if kind == "func" and _XLPM.sub("", node[1]).upper() in scope:
             mark(node)
-        for child in _children(node):
+        for child in children(node):
             walk(child, scope)
 
     walk(tree, set())
@@ -210,7 +227,7 @@ def _replace_nodes(text, kind, write):
         if node[0] == kind or (node[0] == "func" and node[1] == kind):
             found.append(node)
             return
-        for child in _children(node):
+        for child in children(node):
             walk(child)
 
     walk(tree)
@@ -221,7 +238,7 @@ def _replace_nodes(text, kind, write):
     return ("=" if text.startswith("=") else "") + body
 
 
-def _children(node):
+def children(node):
     if node[0] == "func":
         return node[2]
     if node[0] == "call":
@@ -257,8 +274,9 @@ EXCEL_FUNCTIONS = set(
 
 def normalized(text, find_sheet):
     """A formula (without its =) as Excel keeps what is typed: its own functions' names, references and TRUE and
-    FALSE in capitals, a sheet's name as the sheet has it (quoted where it could be read as a cell), a number as
-    Excel writes it (-2.5E+3 is -2500), and no space before a comma; other spaces stay where they were typed."""
+    FALSE in capitals, a range from its top left corner, a sheet's name as the sheet has it (quoted where it could be
+    read as a cell), a number as Excel writes it (-2.5E+3 is -2500), and no space before a comma; other spaces stay
+    where they were typed."""
     out = []
     for kind, piece in pieces(text):
         if kind == "func" and bare_name(piece) in EXCEL_FUNCTIONS:
@@ -267,7 +285,7 @@ def normalized(text, find_sheet):
             name, area = ref_parts(piece)
             sheet = find_sheet(name) if name is not None else None
             prefix = f"{sheet_ref(sheet.name)}!" if sheet is not None else piece[: len(piece) - len(area)]
-            piece = prefix + area.upper()
+            piece = prefix + area_in_order(area.upper())
         elif kind == "name" and piece.upper() in ("TRUE", "FALSE"):
             piece = piece.upper()
         elif kind == "num":
@@ -512,7 +530,7 @@ def legacy_view(text):
 
 def _all(node):
     yield node
-    for child in _children(node):
+    for child in children(node):
         yield from _all(child)
 
 
@@ -730,9 +748,17 @@ def function_names(node, out=None):
     out = set() if out is None else out
     if node[0] == "func":
         out.add(node[1])
-    for child in _children(node):
+    for child in children(node):
         function_names(child, out)
     return out
+
+
+def in_order(rect):
+    """The same cells from the top left corner to the bottom right one: a formula may name a range from any corner."""
+    if rect is None:
+        return None
+    r1, c1, r2, c2 = rect
+    return min(r1, r2), min(c1, c2), max(r1, r2), max(c1, c2)
 
 
 def references(node, out=None):
@@ -740,7 +766,7 @@ def references(node, out=None):
     out = [] if out is None else out
     if node[0] in ("ref", "name"):
         out.append(node)
-    for child in _children(node):
+    for child in children(node):
         references(child, out)
     return out
 
@@ -1169,7 +1195,7 @@ class Evaluator:
             sheet = self.book.find_sheet(sname) if sname else self.sheet
             if sheet is None:
                 raise _Err(XLError("#REF!"))
-            rect = parse_area(area.replace("$", ""))
+            rect = in_order(parse_area(area.replace("$", "")))
             if rect is None:
                 raise VBANotImplemented(f"formula reference {node[1]}")
             return (sheet,) + rect
@@ -2118,7 +2144,7 @@ def f_indirect(ev, args):
             return ev.keep(("name", name))
         except _Err:
             raise _Err(XLError("#REF!")) from None
-    area = parse_area(ref_parts(name)[1].replace("$", ""))
+    area = in_order(parse_area(ref_parts(name)[1].replace("$", "")))
     if area is None or area[2] > MAX_ROW or area[3] > MAX_COL:
         raise _Err(XLError("#REF!"))
     return ev.keep(("ref", name))

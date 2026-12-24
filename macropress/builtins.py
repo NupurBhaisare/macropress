@@ -5,7 +5,7 @@ import datetime as dt
 import inspect
 import math
 import re
-from decimal import ROUND_HALF_UP, Decimal
+from decimal import Decimal
 
 from .errors import VBANotImplemented, VBARuntimeError
 from .values import (
@@ -34,9 +34,11 @@ from .values import (
     to_number,
     to_str,
     two_digit_year,
+    type_mismatch,
     type_name,
     vba_round,
 )
+from .vbaformat import formatted
 
 MISSING = _Special("Missing")
 
@@ -676,34 +678,15 @@ def b_timevalue(ctx, frame, s):
     return EPOCH.replace(hour=d.hour, minute=d.minute, second=d.second)
 
 
-def b_format(ctx, frame, expression, fmt=None, firstdayofweek=None, firstweekofyear=None):
-    v = default_value(expression)
-    if fmt is None:
-        return "" if v is EMPTY else to_str(v)
-    f = to_str(fmt)
-    low = f.lower()
-    date_formats = {
-        "yyyy-mm-dd": "%Y-%m-%d",
-        "dd/mm/yyyy": "%d/%m/%Y",
-        "mm/dd/yyyy": "%m/%d/%Y",
-        "yyyymmdd": "%Y%m%d",
-        "hh:mm:ss": "%H:%M:%S",
-        "hh:mm": "%H:%M",
-        "hh:nn:ss": "%H:%M:%S",
-        "yyyy-mm-dd hh:mm:ss": "%Y-%m-%d %H:%M:%S",
-        "yyyy-mm-dd hh:nn:ss": "%Y-%m-%d %H:%M:%S",
-    }
-    if low in date_formats:
-        return to_date(v).strftime(date_formats[low])
-    if low in ("0", "0.0", "0.00", "0.000", "0.0000", "#,##0", "#,##0.00", "fixed", "standard"):
-        x = to_double(v)
-        decimals = {"fixed": 2, "standard": 2}.get(low, len(low.split(".")[1]) if "." in low else 0)
-        q = float(to_decimal(x).quantize(Decimal(1).scaleb(-decimals), rounding=ROUND_HALF_UP))
-        text = f"{q:,.{decimals}f}" if "," in low or low == "standard" else f"{q:.{decimals}f}"
-        return text
-    if low in ("@", ""):
-        return to_str(v)
-    raise VBANotImplemented(f"Format with format string {f!r}")
+def b_format(ctx, frame, expression, format_="", firstdayofweek=1, firstweekofyear=1):
+    if isinstance(expression, VBAArray):
+        raise type_mismatch()
+    if expression is NOTHING:
+        raise VBARuntimeError(91, "Object variable or With block variable not set")
+    first_day, first_week = to_long(firstdayofweek), to_long(firstweekofyear)
+    if not (0 <= first_day <= 7 and 0 <= first_week <= 3):
+        raise VBARuntimeError(5, "Invalid procedure call or argument")
+    return formatted(default_value(expression), to_str(format_), first_day, first_week)
 
 
 # --- information ---
@@ -896,8 +879,8 @@ def _wrap(fn, name):
     params = list(signature.parameters.values())[2:]
 
     def call(ctx, frame, args, kwargs):
-        # VBA names the argument Compare; the Python parameter is compare_
-        kwargs = {("compare_" if k == "compare" else k): v for k, v in (kwargs or {}).items()}
+        # VBA names these arguments Compare and Format; the Python parameters are compare_ and format_
+        kwargs = {(k + "_" if k in ("compare", "format") else k): v for k, v in (kwargs or {}).items()}
         if None in args:  # an argument left out between commas, MsgBox "Done", , "Title": its default
             args = list(args)
             for i, p in enumerate(params[: len(args)]):

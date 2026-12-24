@@ -162,6 +162,11 @@ ASSUMPTIONS = {
         "it where that sign is not the currency of the machine's regional settings. Where it is, Excel may read a "
         "Currency, rounded to four decimals.",
     ),
+    "CURRENCY-TEXT-US": (
+        "limitation",
+        'Format(x, "Currency") writes the number as under US regional settings: $1,234.50, and ($1,234.50) below zero. '
+        "VBA uses the currency and the brackets or minus of the machine it runs on.",
+    ),
     "DATE-FORMAT-NAME": (
         "limitation",
         "Excel's own short date format is named m/d/yyyy (with a time, m/d/yyyy h:mm), as NumberFormat names it under "

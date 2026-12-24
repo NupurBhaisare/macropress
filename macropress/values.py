@@ -555,14 +555,16 @@ def condition_true(v):
 
 def date_to_serial(d):
     delta = d - EPOCH
-    return delta.days + delta.seconds / 86400 + delta.microseconds / 86400e6
+    time = delta.seconds / 86400 + delta.microseconds / 86400e6
+    return delta.days - time if delta.days < 0 else delta.days + time
 
 
 def serial_to_date(x):
     x = float(x)
     if not -657434 <= x < 2958466:  # 1 January 100 to 31 December 9999
         raise VBARuntimeError(6, "Overflow")
-    return EPOCH + dt.timedelta(days=x)
+    day = math.trunc(x)  # a time counts on from its day before 1900 too: -1.25 is 29 December 1899, 06:00
+    return EPOCH + dt.timedelta(days=day) + dt.timedelta(days=abs(x - day))
 
 
 MONTH_NAMES = (

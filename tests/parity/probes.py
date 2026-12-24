@@ -3436,6 +3436,58 @@ for k, (code, f) in enumerate((("mmm-yy", '"<>Jan-24"'), ("m/d/yyyy", '">=1/25"'
     T("TShow8", f"sd_filter_left{k}", ws_("Shown7"), f'ws.Range("A2:A9").NumberFormat = "{code}"', f'ws.Range("A1:A9").AutoFilter 1, {f}', "S: Vis(ws)", "ws.AutoFilterMode = False")
 SHEETS += [("Shown7", [30], [["K"], *[[v] for v in SHOWN7]])]
 
+# --------------------------------------------------------------------------------------------------------------- VBA's Format
+def fmt_(module, name, *pairs):
+    """Format(value, code) for each pair of a VBA value and a format, 15 to a test."""
+    for k in range(0, len(pairs), 15):
+        T(module, f"{name}{k // 15 + 1}", *[f"S: Format({v}, {q(c)})" for v, c in pairs[k : k + 15]])
+
+def grid_(values, codes):
+    return [(v, c) for c in codes for v in values]
+
+# Numbers: places, commas, literals among them, percents, exponents
+fmt_("TFmt1", "fm_num", *grid_(("0", "1234.5", "-0.4"), ("0", "0.00", "#", "#.##", "#,##0", "#,##0.00", "0,000", "00000", ".00", "#0#", "0.#0")),
+     *grid_(("1234567.891", "-1234.567", "0.5"), ("#,##0,", "0.0,,", "0,.0", "0,,.00", "#,##0,\"K\"", "0.0,", "0.0,,\"M\"", "0, 0", "0,x0", "#,##0 ,")))
+fmt_("TFmt1", "fm_lit", *grid_(("1235", "-5", "0.04"), ("000-00-0000", "0 0", "(000) 000-0000", "$#,##0.00", "0.0\"x\"0", "0..0", "0 units", "\\x0", "\"a;b\"0", "0* ", "[Red]0", "[>100]0", "_(0_)", "0\\", "\"abc", "0 0/0")))
+fmt_("TFmt1", "fm_pct", *grid_(("0.1256", "-0.004", "12"), ("0%", "0.0%", "0%%", "%0", "#%", "0 %", "\"%\"0", "0;%0")))
+fmt_("TFmt1", "fm_exp", *grid_(("12345.678", "0.000123", "-9.996", "0"), ("0.00E+00", "0.00E-00", "0.0e+0", "#.##E+0", "##0.0E+0", "00.00E+00", "0,000E+0", "0E+0", "0 E+0", "0%E+0", "0.0E", "0E0", "0E+0000", "0E+#")))
+fmt_("TFmt1", "fm_round", *grid_(("1.005", "0.285", "1.00499999999999", "1.004999999999999", "-0.005"), ("0.00",)), *grid_(("1E+20", "123456789012345680#", "0.1234567890123456"), ("0", "0.0000000000000000", "#,##0")),
+     *[(v, c) for v in ("CCur(1234.5678)", "CCur(-0.0049)", "CLng(-7)", "2147483647") for c in ("0.00", "0.00000", "0%", "General Number")])
+# Sections: below zero, zero, Empty and Null
+fmt_("TFmt2", "fm_sec", *grid_(("5", "-5", "0", "-0.04", "0.04"), ("0.0;(0.0)", "0.0;(0.0);zero", "0.0;(0.00);-", "0;;zero", ";-0;z", ";;;", "0;", "+0.0;-0.0;0", "0;-0;;@")))
+fmt_("TFmt2", "fm_none", *grid_(("Empty", "Null", '""'), ("0.00", "0;0;0;none", "0;0;0;0", "0;0;0;", "yyyy", "x", "", "@", "@@;none", "Fixed", "Yes/No", "General Number")))
+fmt_("TFmt2", "fm_named", *grid_(("1234.567", "-0.004", "0", "True"), ("General Number", "Fixed", "Standard", "Percent", "Scientific", "Yes/No", "True/False", "on/off", "FIXED", " Fixed")))
+fmt_("TFmt2", "fm_money", *grid_(("1234.567", "-1234.567", "-0.004", "0"), ("Currency", "currency")))
+# Dates: every letter, minutes or months, the half of the day
+D = "DateSerial(2024, 2, 9) + TimeSerial(14, 7, 5)"
+fmt_("TFmt3", "fm_date", *[(D, c) for c in ("d", "dd", "ddd", "dddd", "ddddddd"[5:] + "/", "m", "mm", "mmm", "mmmm", "mmmmm", "y", "yy", "yyy", "yyyy", "yyyyy", "q", "w", "ww", "www", "h", "hh", "hhh", "n", "nn", "s", "ss", "tttt", "yyyy-mm-dd",
+     "d-mmm-yy", "mmm-yy", "mmmm d, yyyy", "dddd, mmmm dd, yyyy", "yyyymmddhhnnss", "yyyymmdd_hhmmss", "yyyy-mm-dd\\Thh:nn:ss", "\"Week \"ww", "Week ww", "\"Q\"q yyyy", "Q", "d of mmmm", "dd.mm.yyyy", "dd/mm/yyyy hh:mm", "General", "hello")])
+fmt_("TFmt3", "fm_min", *[(D, c) for c in ("h:mm", "hh:mm:ss", "mm:ss", "m:ss", "h m", "h \"x\" mm", "h d mm", "m h", "h m m", "h s m", "h:mmm", "h AM/PM:mm", "yyyy-mm-dd-hh-mm-ss", "hhmmss", "[h]:mm")])
+fmt_("TFmt3", "fm_half", *[(v, c) for v in (D, "TimeSerial(0, 30, 0)", "0.5") for c in ("h:mm AM/PM", "hh:mm am/pm", "h:mm A/P", "ha/p", "h AMPM", "ampm", "AM/PM", "Am/Pm", "AM/PM h", "h h AM/PM", "h:mm;AM/PM", "h:mm tt")])
+fmt_("TFmt3", "fm_lits", *[(D, c) for c in ("yyyy 0", "d#", "yyyy @", "d <", "yyyy;mm", "d%", "d,", "d* x", "\\d d", "d\"th\"", "x d", "/", ":", "ss.00", "yyyy e")])
+fmt_("TFmt3", "fm_when", *[(v, "yyyy-mm-dd hh:nn:ss") for v in ("0", "-1.25", "-657434", "2958465.5", "45296.999995", "0.5 / 86400", "1.5 / 86400", "45296 + 47250.5 / 86400", "45296 + 47251.5 / 86400", "97409 + 85463.5 / 86400", "True", "60", "CCur(1.5)", "CDate(-1.5)", "DateSerial(1899, 12, 29) - 0.25")])
+T("TFmt3", "fm_range1", *[x for v in ("2958466", "-657435", "1E+20") for x in (f'E: s = Format({v}, "yyyy")', f'E: s = Format({v}, "x:")')], 'E: s = Format(CVErr(2042), "0")', 'E: s = Format(Array(1, 2), "0")')
+# The machine's own formats
+fmt_("TFmt4", "fm_own", *[(v, c) for v in (D, "DateSerial(2024, 2, 9)", "0.25") for c in ("ddddd", "dddddd", "ttttt", "c", "General Date", "Long Date", "Short Date", "Long Time", "", "@")])
+fmt_("TFmt4", "fm_set", *[(v, c) for v in (D, "0.25") for c in ("Medium Date", "Medium Time", "Short Time", "medium date", "ttttt", "Long Time")])
+# The week, by the first day of a week and the first week of a year
+WEEKS = [f"DateSerial({y}, {m}, {d})" for y, m, d in ((2024, 1, 1), (2024, 12, 30), (2023, 1, 1), (2023, 12, 31), (2021, 1, 3), (2020, 12, 31), (2003, 12, 29), (2025, 6, 15))]
+for k, v in enumerate(WEEKS, 1):
+    T("TFmt4", f"fm_week{k}", *[f'S: Format({v}, "w ww", {a}, {b})' for a, b in ((0, 0), (1, 1), (1, 2), (1, 3), (2, 1), (2, 2), (2, 3), (4, 2), (5, 3), (7, 2))],
+      f'S: Format({v}, "w ww", vbMonday)', f'S: Format({v}, "w ww", FirstWeekOfYear:=vbFirstFullWeek)', f'S: Format({v}, "ww", FirstDayOfWeek:=vbSaturday)')
+T("TFmt4", "fm_args", 'S: Format(Expression:=5, Format:="0.0")', 'S: Format(5, Format:="0.00")', "S: Format(5, 0)", 'S: Format(#1/5/2024#, "w", 2.4)', 'S: Format$(5, "0.0")', 'S: VBA.Format(5, "0.0")',
+  'E: s = Format(5, "0", 8)', 'E: s = Format(5, "0", -1)', 'E: s = Format(5, "0", 1, 4)', 'E: s = Format(5, "0", 1, -1)', "E: s = Format(5, Null)", 'S: Format(ThisWorkbook.Worksheets("D").Range("A1"), ">")')
+T("TFmt4", "fm_type", 'V: Format(5, "0")', 'V: Format(Null, "0")', "V: Format(Empty)", "V: Format(Null)", "V: Format(5)", "V: Format(1 / 3)", 'V: Format(" 12 ")', 'V: Format("5%")', 'V: Format("abc")', 'V: Format("True")', "V: Format(CCur(1.5))", "V: Format(1E+20)")
+# Text: places, case, the last characters
+fmt_("TFmt5", "fm_text", *grid_(('"abc"', '"Hello World"', "12", "True"), ("@", "@@@@@", "!@@@@@", "&&&&&", "!&&&&&", "<", ">", ">@@@@@", "><", "@@-@@", "(@@@) @@@", "!(@@@) @@@", "x@y", "x@", "@ yyyy", "@0", "\"a\"@\"b\"", "@&", "!", "!x", "[Red]@", "0@", "\"@\"")))
+fmt_("TFmt5", "fm_text2_", *grid_(('""', "Empty", '"x"'), ("@;none", "@;", "@@;@@", ">;<x", "@;0;z", "!@@;-")))
+# Text given to a format of numbers or dates: read as a number or a date where it is one
+fmt_("TFmt6", "fm_read", *grid_(('"12"', '" 12 "', '"1,234.5"', '"5%"', '"1e3"', '"(5)"', '"&H10"', '"True"', '"abc"', '"12abc"'), ("0.00", "", "x", "General Number")),
+     *grid_(('"2024-01-25"', '"25-Jan-2024"', '"13:05"', '"Jan 25, 2024 1:05 PM"', '"abc"', '"45000"'), ("yyyy-mm-dd hh:nn", "0", "Yes/No")))
+# What MacroPress leaves to Excel, and two texts of a percentage it was not sure of before this was recorded
+for k, (v, c) in enumerate((("0.125", "0E+0 0"), ("5", "0E+0.0"), ("-5", "0;E+0"), (D, "h AM/PM AM/PM"), ('"$5"', "0.00"), ('"1.2.3"', "0.00"), ('"1.30"', "hh:nn"), ('"5 %"', "0.00"), ('"-5%"', "0.00")), 1):
+    T("TFmt7", f"fm_left{k}", f"S: Format({v}, {q(c)})")
+
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

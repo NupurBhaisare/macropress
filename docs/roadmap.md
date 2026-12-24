@@ -20,7 +20,7 @@ split into eight groups. Each can be built, checked against Excel and released b
 | 1 | [First lines of a recorded macro](#1-the-first-lines-of-a-recorded-macro) | `.Font`, unless told to pass over it (1.1 to 1.5 are done) | nothing | small, five pieces |
 | 2 | [Worksheet functions](#2-worksheet-functions) | nothing known (2.1 to 2.6 are done, `TEXT` by 4.1 and 4.2) | nothing | large, ships in slices |
 | 3 | [Finding and collecting](#3-finding-and-collecting) | `Scripting.Dictionary` (the rest is done) | nothing (a Windows recording for `Dictionary`) | medium |
-| 4 | [Numbers as text](#4-numbers-as-text) | `Format(x, "mmm-yy")` (4.1 and 4.2 are done) | 1 | medium |
+| 4 | [Numbers as text](#4-numbers-as-text) | `=A1+1` of a date, read with `Text` (4.1 to 4.3 are done) | 1 | medium |
 | 5 | [Appearance](#5-appearance) | `Font`, `Interior`, `Borders`, `ColumnWidth`, `Merge` | 1, 4 | large |
 | 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Rows.Delete`, `Insert`, `Sheets.Add`, `Sheets.Copy` | 3 for filtered deletes, 5 for copies | very large |
 | 7 | [Other workbooks and files](#7-other-workbooks-and-files) | `Workbooks.Open`, `SaveAs`, `Open … For Output`, Outlook | 4, 5, 6 | very large |
@@ -372,8 +372,9 @@ one number in two formats not yet written out (dates, group 4); whole columns th
 
 ## 4. Numbers as text
 
-One reader of format codes, used by `Range.Text`, filters, `Find`, the `TEXT` function and VBA's `Format`:
-[`showing.py`](../macropress/showing.py). It ships in pieces: 4.1 numbers, 4.2 dates and times, 4.3 VBA's `Format`, and
+One reader of number formats, used by `Range.Text`, filters, `Find` and the `TEXT` function:
+[`showing.py`](../macropress/showing.py). VBA's `Format` reads a format string its own way and has its own:
+[`vbaformat.py`](../macropress/vbaformat.py). It ships in pieces: 4.1 numbers, 4.2 dates and times, 4.3 VBA's `Format`, and
 4.4 the format a formula takes from the cells it reads.
 
 **Status**: 4.1 done, recorded from Excel first (32 tests). What it settled: a number that shows as zero takes no minus
@@ -392,6 +393,16 @@ go up, 2.5 s down), so those stop; a filter's date after `>`, `<` or `<>` is rea
 writes days first, but Excel's own `d-mmm-yy` and `d-mmm` are filtered as the region writes them, not as the cell
 shows them; a `Date` with a time given to a filter found nothing in any format. Left open: other languages, a date
 without its year in a filter (Excel fills in today's), and columns only just wide enough.
+
+4.3 done, recorded from Excel first (72 tests), and compared with its answers to thousands of random format strings
+besides. What it settled: the first place, date letter or `@` in a format makes all of it, later sections
+included, a format of numbers, of dates or of text, and the marks of the other two kinds stand for themselves; a comma
+divides by a thousand only among the whole places, so `0.0,,` does not; a number that rounds to zero is shown by the
+zero section, or with no minus; an `E` at the very end shows nothing; an `m` is minutes only straight after an hour,
+never before a second (`mm:ss` gives the month); an `AM/PM` changes the hour just before it and those after it, not an
+earlier one; half a second is added to a time and the rest cut off, in Double; and with `vbFirstFourDays` the first day
+of a leap year's first week, when it falls in December, is said to be in week 53. Left open: places after an exponent,
+hours with two `AM/PM`, and text the machine's settings decide (`"$5"`, `"1.2.3"`).
 
 - **Sections**: positive; negative; zero; text. Conditions (`[>=100]`). Colours, which text ignores. A format with
   one section adds the minus sign; one with a negative section does not.

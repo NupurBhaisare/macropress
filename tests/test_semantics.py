@@ -278,6 +278,81 @@ class Values(Runner):
             self.prints('Debug.Print Format(2.5, "0"), Format(-2.5, "0"), Format(0.125, "0.00")'), ["3 -3 0.13"]
         )
 
+    def formats(self, *pairs):
+        """What Format gives for each (value, format), in brackets."""
+        lines = [f'Debug.Print "[" & Format({v}, "{c.replace(chr(34), chr(34) * 2)}") & "]"' for v, c in pairs]
+        return " ".join(self.prints("\n".join(lines)))
+
+    def test_format_writes_numbers_as_vba_does(self):
+        # commas divide by a thousand straight before the point or the end of whole places, not after decimals
+        codes = ("#,##0.00", "#,##0,", "0.0,,", "0%", "0.00E+00", "Standard")
+        self.assertEqual(
+            self.formats(*[("1234567.891", c) for c in codes]),
+            "[1,234,567.89] [1,235] [1234567.9] [123456789%] [1.23E+06] [1,234,567.89]",
+        )
+        self.assertEqual(
+            self.formats(*[(v, c) for c in ("000-00-0000", "00000", "#.##") for v in ("12", "0")]),
+            "[000-00-0012] [000-00-0000] [00012] [00000] [12.] [.]",
+        )
+        # sections: below zero, zero, and Empty or Null; a number that rounds to zero is shown as zero, with no minus
+        self.assertEqual(
+            self.formats(
+                *[(v, "0.00;(0.0);z") for v in ("5", "-5", "0", "-0.04")],
+                *[("-0.4", c) for c in ("0", "0.00", "#,##0", "#.##")],
+                *[(v, c) for v in ("Empty", "Null") for c in ("0;0;0;null", "0.00")],
+                ('"abc"', "0.00"),
+            ),
+            "[5.00] [(5.0)] [z] [z] [0] [-0.40] [0] [-.4] [null] [] [null] [] [abc]",
+        )
+
+    def test_format_writes_dates_as_vba_does(self):
+        d, night = "DateSerial(2024, 1, 5) + TimeSerial(13, 5, 9)", "DateSerial(1899, 12, 29) - 0.25"
+        codes = (
+            "DD-MMM-YY",
+            "mmmm d, yyyy",
+            "ddd",
+            '"Q"q yyyy',
+            "hh:mm",
+            "mm:ss",
+            "nn:ss",
+            "ww",
+            "hh:mm AM/PM",
+            "Medium Date",
+        )
+        # n is minutes, and so is an m just after the hour; an AM/PM makes the hour one of twelve
+        self.assertEqual(
+            self.formats(*[(d, c) for c in codes]),
+            "[05-Jan-24] [January 5, 2024] [Fri] [Q1 2024] [13:05] [01:09] [05:09] [1] [01:05 PM] [05-Jan-24]",
+        )
+        # half a second is added and the rest cut off in Double, so an exact half goes up or down by its last digits;
+        # the time of a day before 1900 counts on from that day too
+        halves = ("0.5 / 86400", "1.5 / 86400", "45296 + 47250.5 / 86400", "45296 + 47251.5 / 86400")
+        self.assertEqual(
+            self.formats(*[(v, "yyyy-mm-dd hh:nn:ss") for v in (*halves, night)]),
+            "[1899-12-30 00:00:01] [1899-12-30 00:00:02] [2024-01-05 13:07:30] [2024-01-05 13:07:31] "
+            "[1899-12-29 06:00:00]",
+        )
+        # the machine's own formats and its currency are those of US settings, and the report says so
+        out, _, ledger = self.run_vba(
+            f'Sub Test()\nDebug.Print Format({d}, "Short Date"), Format({d}, "Long Date"), Format(-5, "Currency")\nEnd Sub\n'
+        )
+        self.assertEqual(out, ["1/5/2024 Friday, January 5, 2024 ($5.00)"])
+        self.assertEqual((ledger.counts["DATE-TEXT-US"], ledger.counts["CURRENCY-TEXT-US"]), (2, 1))
+
+    def test_format_writes_text_as_vba_does(self):
+        self.assertEqual(
+            self.formats(*[('"abc"', c) for c in ("@@@@@", "!@@@@@", "&&&&&", ">", "@@-@@", "x@", "0.00")]),
+            "[  abc] [abc  ] [abc] [ABC] [ a-bc] [xabc] [abc]",
+        )
+
+    def test_format_stops_where_excel_was_not_followed(self):
+        for value, code in (("0.125", "0E+0 0"), ("-5", "0;E+0"), ("0.5", "h AM/PM AM/PM"), ('"1.2.3"', "0.00")):
+            with self.subTest(code=code), self.assertRaises(VBANotImplemented):
+                self.formats((value, code))
+        with self.assertRaises(VBARuntimeError) as ctx:  # a date past 31 December 9999
+            self.formats(("2958466", "yyyy"))
+        self.assertEqual(ctx.exception.number, 6)
+
     def test_chr_and_asc_use_the_windows_code_page(self):
         self.assertEqual(self.prints('Debug.Print Chr(146) = "\u2019", Asc(Chr(146)), Asc("A")'), ["True 146 65"])
 

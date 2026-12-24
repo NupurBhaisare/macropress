@@ -76,6 +76,7 @@ The converted functions run against the model:
 | [runtime.py](../macropress/runtime.py) | A run: the workbook, the clock, the answers, `Debug.Print` and `MsgBox` output, VBA's calls, `ByRef`, `With`, `For Each`, `On Error` and `Err` |
 | [values.py](../macropress/values.py) | VBA's values: Variants and their conversions, arithmetic and comparison, `Empty`/`Null`/`Nothing`, arrays, error values, overflow |
 | [builtins.py](../macropress/builtins.py) | VBA's functions: `Left`, `InStr`, `Format`, `DateAdd`, `CDbl`, `MsgBox`, ... |
+| [vbaformat.py](../macropress/vbaformat.py) | VBA's `Format`: its own reading of a format string, for numbers, dates and text |
 | [excel/](../macropress/excel/) | Excel's objects: `Application`, `Workbook`, `Worksheet`, `Range`, `Sort`, `AutoFilter`, `WorksheetFunction`, copy and paste, the selection and grouped sheets |
 | [entry.py](../macropress/entry.py), [numfmt.py](../macropress/numfmt.py) | What Excel makes of text written to a cell (`"$5"`, `"5%"`, `"1,234"`), and number formats: what VBA reads from a cell that has one, and which format a write leaves |
 | [formula.py](../macropress/formula.py) | Worksheet formulas: a tokenizer and parser for Excel's formula syntax, and an evaluator for the functions listed in [supported.md](supported.md) |

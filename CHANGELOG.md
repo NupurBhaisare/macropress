@@ -120,6 +120,10 @@ The first public release.
   `dddd, mmmm d, yyyy`, `h:mm AM/PM`, `[h]:mm`, `ss.00` and the rest, with names in English. Filters take dates:
   `">=1/25/2024"` compares the cells' dates, `"1/25/2024"` finds the cells that show it. `RemoveDuplicates` tells two
   date formats apart by what they show.
+- **VBA's `Format`** ([roadmap](docs/roadmap.md), 4.3), recorded from Excel first (72 more tests in the parity suite): any format string of
+  numbers, dates or text, the named formats (`"Currency"`, `"Percent"`, `"Medium Date"`, `"Yes/No"`), sections, and the
+  first day and first week of the year, where it took 20 or so format strings. What it cannot be sure of still stops
+  the run ([docs/supported.md](docs/supported.md)).
 
 ### Fixed
 
@@ -127,6 +131,8 @@ Found by running those macros in both Excel and MacroPress and comparing every a
 
 - **Filters on numbers**: a wildcard found numbers by the text they show (`1*` a 1250), and `<>` left out a number that
   showed the text given. Excel's wildcards find text alone, and its `<>` goes by a number's value.
+- **Dates before 1900 with a time** were read a day out: -1.25 is 29 December 1899, 06:00, where it gave 28 December,
+  18:00.
 - **Filters on dates**: `">=1/25/2024"` compared the date as text, so it hid every date without saying so, and
   `"<>1/25/2024"` hid none. After a comparison Excel takes a date as its number. `"<>5"` also hid the text "5", which
   Excel keeps.

@@ -159,13 +159,47 @@
    }
   },
   {
-   "why": "Regional settings. The Mac that recorded Excel's answers reads and writes dates day first; MacroPress follows US settings, month first.",
+   "why": "Regional settings. The Mac that recorded Excel's answers reads and writes dates day first, and amounts in its own currency; MacroPress follows US settings, month first and in dollars.",
    "tests": {
     "T_text5": {
      "1": "[1/5/2024]"
     },
     "T_cdate1": {
      "1": 45296.0
+    },
+    "T_fm_money1": {
+     "1": "[$1,234.57]",
+     "2": "[($1,234.57)]",
+     "3": "[$0.00]",
+     "4": "[$0.00]",
+     "5": "[$1,234.57]",
+     "6": "[($1,234.57)]",
+     "7": "[$0.00]",
+     "8": "[$0.00]"
+    },
+    "T_fm_own1": {
+     "1": "[2/9/2024]",
+     "2": "[Friday, February 9, 2024]",
+     "4": "[2/9/2024 2:07:05 PM]",
+     "5": "[2/9/2024 2:07:05 PM]",
+     "6": "[Friday, February 9, 2024]",
+     "7": "[2/9/2024]",
+     "9": "[2/9/2024 2:07:05 PM]",
+     "10": "[2/9/2024 2:07:05 PM]",
+     "11": "[2/9/2024]",
+     "12": "[Friday, February 9, 2024]",
+     "14": "[2/9/2024]",
+     "15": "[2/9/2024]"
+    },
+    "T_fm_own2": {
+     "1": "[Friday, February 9, 2024]",
+     "2": "[2/9/2024]",
+     "4": "[2/9/2024]",
+     "5": "[2/9/2024]",
+     "6": "[12/30/1899]",
+     "7": "[Saturday, December 30, 1899]",
+     "11": "[Saturday, December 30, 1899]",
+     "12": "[12/30/1899]"
     },
     "T_cdate12": {
      "2": 45413.0
@@ -209,8 +243,11 @@
    }
   },
   {
-   "why": "UCase of ß. Excel for Mac gives a single S; MacroPress gives SS.",
+   "why": "ß in capitals (UCase, and Format with >). Excel for Mac gives a single S; MacroPress gives SS.",
    "tests": {
+    "T_fm_args": {
+     "12": "[STRASSE]"
+    },
     "T_trim": {
      "6": "[STRASSE]"
     }
@@ -531,6 +568,13 @@
   "T_fi_trial7": "reading FI!O7: a formula whose value could not be calculated",
   "T_fi_trial8": "reading FI!O8: a formula whose value could not be calculated",
   "T_fi_trial9": "reading FI!O9: a formula whose value could not be calculated",
+  "T_fm_left1": "Format with more places after an exponent",
+  "T_fm_left2": "Format with more places after an exponent",
+  "T_fm_left3": "Format with an exponent and no places before it",
+  "T_fm_left4": "Format with hours and more than one AM/PM",
+  "T_fm_left5": "reading '$5' as a number: whether VBA takes a currency sign ",
+  "T_fm_left6": "Format of the text '1.2.3', which VBA may read as a time",
+  "T_fm_left7": "Format of the text '1.30', which VBA may read as a time",
   "T_h064": "reading FX!AH64: a formula whose value could not be calculat",
   "T_h077": "reading FX!AH77: a formula whose value could not be calculat",
   "T_in_whole_irr": "reading IN!N30: a formula whose value could not be calculate",

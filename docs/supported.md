@@ -54,9 +54,15 @@ Year
 
 Some come with limits, and stop the run outside them:
 
-- `Format` takes these format strings: `yyyy-mm-dd`, `dd/mm/yyyy`, `mm/dd/yyyy`, `yyyymmdd`, `hh:mm`, `hh:mm:ss`,
-  `hh:nn:ss`, `yyyy-mm-dd hh:mm:ss`, `yyyy-mm-dd hh:nn:ss`, `0`, `0.0` to `0.0000`, `#,##0`, `#,##0.00`, `Fixed`,
-  `Standard` and `@`.
+- `Format` reads a format string as VBA does, which is not how a cell's number format is read: `n` is minutes, `q`,
+  `w`, `ww` and `y` are the quarter, the weekday, the week and the day of the year, `@`, `&`, `<`, `>` and `!` lay text
+  out, a comma after the decimals does not divide by a thousand (`0.0,,` gives all of the number), and `[Red]` or a
+  condition in brackets says nothing. The named formats (`"Currency"`, `"Percent"`, `"Short Date"`, `"Yes/No"`, ...) and
+  the first day and first week of the year are taken too. The machine's own dates and currency are those of US settings,
+  and the report notes each use. It stops at: digit places after an exponent, or an exponent with none before it; hours
+  with more than one `AM/PM`; a number that rounds to zero and passes to a section with an exponent; the last half
+  second of the year 9999; and text VBA may read by the machine's settings (`"$5"`, `"1.2.3"`, and `"1.30"`
+  under a date format).
 - `MsgBox` with only an OK button is noted in the report and returns `vbOK`. One that asks a question (`vbYesNo`,
   `vbOKCancel`, ...) and `InputBox` take their answers from `--answer`, in order: `yes`, `no`, `ok`, `cancel`, or a
   number for `MsgBox`, and any text for `InputBox`.

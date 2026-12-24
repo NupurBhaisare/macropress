@@ -47,7 +47,7 @@ from .addresses import (
 )
 from .areas import blocks, cells_of, overlap, scattered, shown, size
 from .constants import MAX_COL, MAX_ROW, PENDING
-from .filters import AutoFilterState, BoolCriterion, ValuesCriterion, apply_filter, criterion_from_text
+from .filters import AutoFilterState, BoolCriterion, ValuesCriterion, apply_filter, criterion_from_text, criterion_text
 from .storage import Cell
 
 # ---------------------------------------------------------------------------
@@ -1334,7 +1334,7 @@ class Range(VBAObject):
         if op == 7:  # xlFilterValues
             values = default_value(criteria1)
             items = values.items_1d() if isinstance(values, VBAArray) else [values]
-            texts = [to_str(v) for v in items]
+            texts = [criterion_text(default_value(v), listed=True) for v in items]
             return ValuesCriterion([t for t in texts if t != ""], blank=any(t == "" for t in texts))
         if op not in (None, 1, 2):
             raise VBANotImplemented(f"AutoFilter Operator:={op}")

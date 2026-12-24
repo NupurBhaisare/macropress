@@ -5,11 +5,12 @@ Checked against Excel with some 300 texts (tests/parity). Excel reads numbers an
 settings write them; this follows US settings: "." for decimals, "," between thousands, "$" for currency.
 """
 
+import datetime as dt
 import re
 
 from .errors import VBANotImplemented
 from .numfmt import CURRENCY, CURRENCY_CENTS, SCIENTIFIC
-from .values import MONTH_NAMES, XLError, typed_number
+from .values import EPOCH, MONTH_NAMES, XLError, two_digit_year, typed_number
 
 ERRORS = ("#NULL!", "#DIV/0!", "#VALUE!", "#REF!", "#NAME?", "#NUM!", "#N/A")
 
@@ -89,6 +90,64 @@ _DATE_LIKE = (
 def looks_like_a_date(text):
     text = text.strip(" ")
     return any(p.fullmatch(text) for p in _DATE_LIKE) and any(ch.isdigit() for ch in text)
+
+
+# The dates a filter reads, whatever the machine's region (recorded where days come first): month first, or the year
+# first, or the month by name, and a year always; then a time
+_DATES = [
+    re.compile(pattern, re.I)
+    for pattern in (
+        r"(?P<month>\d{1,2})(?P<sep>[/-])(?P<day>\d{1,2})(?P=sep)(?P<year>\d{2,4})",
+        r"(?P<year>\d{4})(?P<sep>[/-])(?P<month>\d{1,2})(?P=sep)(?P<day>\d{1,2})",
+        rf"(?P<day>\d{{1,2}})(?P<sep>[ -])(?P<name>{_MONTH})(?P=sep)(?P<year>\d{{4}})",
+        rf"(?P<day>\d{{1,2}})-(?P<name>{_MONTH})-(?P<year>\d\d)",
+        rf"(?P<name>{_MONTH}) (?P<day>\d{{1,2}}), (?P<year>\d{{4}})",
+        rf"(?P<name>{_MONTH})[ -](?P<year>\d{{4}})",
+        r"(?P<month>\d{1,2})/(?P<year>\d{4})",
+    )
+]
+_TIME = re.compile(r"(?:^| )(\d{1,2}):(\d\d)(?::(\d\d))?(?: ([AP]M))?$", re.I)
+
+
+def date_in(text):
+    """The serial number of the date, the time or both that a filter reads in text, or None where the text is no date
+    (25/1/2024 has no such month). A date without its year, which Excel fills in from today's, is not modelled."""
+    text = text.strip(" ")
+    time = _TIME.search(text)
+    date_text = text[: time.start()] if time else text
+    date = next(filter(None, (pattern.fullmatch(date_text) for pattern in _DATES)), None)
+    seconds = _seconds_of(time) if time else 0
+    if seconds is None or (date is None and (date_text or not time)):
+        if looks_like_a_date(text) or date is not None:
+            raise VBANotImplemented(f"a filter for the date or time {text!r}, which is not known to be read as one")
+        return None
+    if date is None:
+        return seconds / 86400
+    parts = date.groupdict()
+    year = two_digit_year(int(parts["year"])) if len(parts["year"]) == 2 else int(parts["year"])
+    if parts.get("name"):
+        month = next(i for i, name in enumerate(MONTH_NAMES, 1) if name[:3] == parts["name"][:3].lower())
+    else:
+        month = int(parts["month"])
+    day = int(parts.get("day") or 1)
+    if year < 1900:
+        return None
+    if (year, month, day) == (1900, 2, 29):  # the day Excel's calendar has and no other
+        return 60 + seconds / 86400
+    try:
+        serial = (dt.datetime(year, month, day) - EPOCH).days
+    except ValueError:
+        return None
+    return serial - (serial < 61) + seconds / 86400
+
+
+def _seconds_of(time):
+    hour, minute, second, half = int(time[1]), int(time[2]), int(time[3] or 0), (time[4] or "").upper()
+    if half:
+        if not 1 <= hour <= 12:
+            return None
+        hour = hour % 12 + 12 * (half == "PM")
+    return hour * 3600 + minute * 60 + second if hour < 24 and minute < 60 and second < 60 else None
 
 
 def value_of(text):

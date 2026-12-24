@@ -3237,6 +3237,205 @@ T("TShow3", "sh_find", *SHOWN_SETUP, *[f'S: AddrOf(ws.Range("J2:J6").Find({q(w)}
 SHEETS += [("Shown", [40], []), ("Shown2", [10] * 8, [[None, None, v] for v in (1234.5, "abc", True, None, None, "12", -0.4)]),
            ("Shown3", [16] * 14, [[None] * 9 + [v, None, w, None, w] for v, w in zip(("K", 5, -5, 1234.5, 5, 0.05), ("L", 5, 6, 7, 8, 9), strict=True)])]
 
+# --- dates and times shown as text (4.2), the same way: TEXT, a cell's text, then filters, Find and duplicates over dates
+SHOW_DATE = [  # 45296 is Friday 5 January 2024
+    ("45296", "d"), ("45296", "dd"), ("45296", "ddd"), ("45296", "dddd"), ("45296", "ddddd"), ("45296", "m"), ("45296", "mm"),
+    ("45296", "mmm"), ("45296", "mmmm"), ("45296", "mmmmm"), ("45296", "mmmmmm"), ("45296", "y"), ("45296", "yy"), ("45296", "yyy"),
+    ("45296", "yyyy"), ("45296", "yyyyy"), 
+    *[(str(n), "ddd dddd, mmm mmmm") for n in (45323, 45353, 45386, 45418, 45448, 45480, 45512, 45544, 45567, 45599, 45651)],
+    # the usual codes
+    ("45296", "m/d/yyyy"), ("45296", "mm/dd/yyyy"), ("45296", "dd/mm/yyyy"), ("45296", "yyyy-mm-dd"), ("45296", "d-mmm-yy"),
+    ("45296", "dd-mmm-yyyy"), ("45296", "mmm-yy"), ("45296", "mmmm yyyy"), ("45296", "mmm d, yyyy"), ("45296", "dddd, mmmm d, yyyy"),
+    ("45296", "yyyymmdd"), ("45296", "yymm"), ("45296", "dd.mm.yyyy"), ("45296", "yyyy/mm/dd"), ("45296", "MMM-YY"), ("45296", "YYYY-MM-DD"),
+    ("45296", 'd "of" mmmm'), ("45296", "d\\-mmm"), ("45296", 'mmm"-"yy'), ("45296", "_(d_)"), ("45296", "* d"), ("45296", "[Red]d-mmm"),
+    ("45296", "m/d/yy;@"), ("45296", "[$-409]mmmm d, yyyy;@"), ("45296", "[$-en-US]mmmm d, yyyy"), ("45296", "[$-809]d mmmm yyyy"),
+    ("45544", "[$-809]mmm"), ("DateSerial(2024, 1, 5)", "yyyy-mm-dd"),
+    # times: 0.546886574074074 is 13:07:31
+    ("0.546886574074074", "h:mm"), ("0.546886574074074", "hh:mm"), ("0.546886574074074", "h:mm:ss"), ("0.546886574074074", "hh:mm:ss"),
+    ("0.546886574074074", "h:mm AM/PM"), ("0.546886574074074", "h:mm:ss AM/PM"), ("0.546886574074074", "hh:mm am/pm"),
+    ("0.546886574074074", "h AM/PM"), ("0.546886574074074", "h:mm A/P"), ("0.546886574074074", "h:mm a/p"), ("0.546886574074074", "AM/PM"),
+    ("0.546886574074074", "AM/PM h:mm"), ("0.25", "h:mm AM/PM"), ("0.5", "h:mm AM/PM"), ("0", "h:mm AM/PM"), ("0", "hh:mm A/P"),
+    ("0.546886574074074", "h"), ("0.546886574074074", "hhh"), ("0.546886574074074", "s"), ("0.546886574074074", "sss"),
+    ("0.546886574074074", "mm:ss"), ("0.546886574074074", "m:ss"), ("0.546886574074074", "mm:ss.0"), ("0.546886574074074", "ss.00"),
+    ("0.54688712345", "h:mm:ss.000"), ("0.54688712345", "mm:ss.0"), ("0.54688712345", "s.0"),
+    ("0.54688712345", "h:mm:ss"), ("45296.546886574074", "yyyy-mm-dd hh:mm:ss"), ("45296.546886574074", "m/d/yyyy h:mm"),
+    ("45296.546886574074", "yyyymmddhhmmss"), ("45296.546886574074", "yyyymmdd_hhmm"), ("45296.546886574074", "yyyymmdd-hhmmss"),
+    ("DateSerial(2024, 1, 5) + TimeSerial(13, 7, 31)", "dd-mmm-yy h:mm AM/PM"), ("0.546886574074074", "[$-409]h:mm:ss AM/PM;@"),
+    
+    # m: a month, or minutes
+    ("45296.546886574074", "h m"), ("45296.546886574074", "m h"), ("45296.546886574074", "m s"), ("45296.546886574074", "s m"),
+    ("45296.546886574074", 'h "x" mm'), ("45296.546886574074", 'hh"h"mm'), ("45296.546886574074", "h d m"), ("45296.546886574074", "h:m:m"),
+    ("45296.546886574074", "m:m:s"), ("45296.546886574074", "hh:mm mm/dd"), ("45296.546886574074", "h:mmm"), ("45296.546886574074", "mmm:ss"),
+    ("45296.546886574074", "h AM/PM mm"), ("45296.546886574074", "mm AM/PM"), ("45296.546886574074", "h:mm:ss mm"), ("45296.546886574074", "[h] m"),
+    ("45296.546886574074", "h/m"), ("45296.546886574074", "h.mm"), ("45296.546886574074", "ss mm hh"),
+    # hours, minutes and seconds beyond a day
+    ("1.5", "[h]:mm"), ("1.546886574074074", "[h]:mm:ss"), ("1.546886574074074", "[hh]:mm"), ("0.1", "[hh]:mm"), ("0.1", "[hhh]:mm"),
+    ("1.546886574074074", "[m]"), ("1.546886574074074", "[mm]:ss"), ("0.001", "[mm]:ss"), ("1.546886574074074", "[s]"), ("0.00001", "[ss]"),
+    ("1.54688712345", "[s].00"), ("1.546886574074074", "h:mm"), ("1.546886574074074", "d h:mm"), 
+    ("100000.5", "[h]:mm"), ("0", "[h]:mm:ss"), ("45296", "[h]"), ("1.5", "[H]:MM"), ("1.5", '[h]"h "mm"m"'),
+    # where a time is rounded, and what carries
+    ("0.5208217592", "h:mm"), ("0.5208333333", "h:mm"), ("0.520833333", "h:mm"), ("0.52083333", "h:mm"), ("0.5208333", "h:mm:ss"),
+    ("0.520833", "h:mm:ss"), ("0.52083", "h:mm"), ("0.520828", "h:mm:ss"), ("0.520828", "h:mm"), ("0.999999", "h:mm:ss"), ("0.999999", "h:mm"),
+    ("0.99999999", "h:mm:ss"), ("0.99999999", "h:mm"), ("0.99999999", "h"), ("45296.999999", "yyyy-mm-dd"), ("45296.999999", "yyyy-mm-dd h:mm:ss"),
+    ("45296.999999", "yyyy-mm-dd h:mm"), ("45296.99999999", "yyyy-mm-dd"), ("45296.99999999", "d h"), ("0.999999", "[h]:mm:ss"),
+    ("0.999999", "[h]:mm"), ("0.999999", "[h]"), ("0.0416666", "[h]"), ("1 / 24", "[h]"), ("7 / 24", "h:mm"), ("0.1 + 0.2", "h:mm:ss"),
+    ("0.0006944", "[m]"), ("0.0006944", "m:ss"), ("0.000005", "h:mm:ss"), ("0.000006", "h:mm:ss"), ("0.0000058", "s.0"), ("0.0000058", "ss.00"),
+    ("0.99999999", "h:mm:ss.000"), ("0.999999999", "h:mm:ss.000"), ("0.5208217592", "h AM/PM"), ("0.499999", "h:mm:ss AM/PM"), ("0.499999", "h:mm AM/PM"),
+    # the ends of the calendar, and what is no date
+    ("0", "yyyy-mm-dd"), ("0", "ddd d mmm yyyy"), ("0.5", "m/d/yyyy h:mm"), ("1", "yyyy-mm-dd ddd"), ("59", "yyyy-mm-dd ddd"),
+    ("60", "yyyy-mm-dd ddd"), ("61", "yyyy-mm-dd ddd"), ("366", "yyyy-mm-dd"), ("367", "yyyy-mm-dd"), ("2958465", "yyyy-mm-dd dddd"),
+    ("2958466", "yyyy-mm-dd"), ("2958465.99999999", "yyyy-mm-dd h:mm:ss"), ("-1", "yyyy-mm-dd"), ("-0.5", "h:mm"), ("-0.5", "[h]:mm"),
+    ("2958466", "h:mm"), ("2958466", "[h]:mm"), ("-0.000001", "h:mm:ss"),
+    # sections
+    ("-5", 'yyyy-mm-dd;"neg"'), ("0", 'd-mmm-yy;;"-"'), ("45296", "d-mmm-yy;;"), ("-45296", "yyyy;yyyy"), ("-45296", "0;yyyy"), ("45296", "0;yyyy"),
+    ("1.5", '[>=1]d "days";h:mm'), ("0.25", '[>=1]d "days";h:mm'), ("0.25", "[<1]h:mm;yyyy-mm-dd"), ("45296", "[<1]h:mm;yyyy-mm-dd"),
+    ("0", "h:mm;@"), ("-0.25", "[<0]h:mm;0"), ("45296", "[>100]yyyy"), ("5", "[>100]yyyy"),
+    # with digits, and values that are no number
+    ("45296", "d,mmm"), 
+    ('"abc"', "yyyy-mm-dd"), ('"abc"', "h:mm;@"), ("True", "yyyy"), ("Empty", "yyyy-mm-dd"), ('"45296"', "yyyy-mm-dd"), ('"45296"', "m/d/yy;@"),
+]
+for k in range(0, len(SHOW_DATE), 15):
+    T("TShow4", f"sd_text{k // 15 + 1:02d}", *[f"S: Application.WorksheetFunction.Text({v}, {q(c)})" for v, c in SHOW_DATE[k : k + 15]])
+# A cell's text: Excel's own formats of dates and times first, under what the region makes of the short date
+SHOW_DATE_CELL = [
+    ("45296", "m/d/yyyy"), ("45296.546886574074", "m/d/yyyy h:mm"), ("45296", "d-mmm-yy"), ("45296", "d-mmm"), ("45296", "mmm-yy"),
+    ("0.546886574074074", "h:mm AM/PM"), ("0.546886574074074", "h:mm:ss AM/PM"), ("0.546886574074074", "h:mm"), ("0.546886574074074", "h:mm:ss"),
+    ("0.546886574074074", "mm:ss"), ("1.546886574074074", "[h]:mm:ss"), ("0.54688712345", "mm:ss.0"), ("45296", "yyyy-mm-dd"), ("45296", "dd/mm/yyyy"),
+    ("45296", "mm/dd/yyyy"), ("45296", "dddd, mmmm d, yyyy"), ("45296", "[$-409]mmmm d, yyyy;@"), ("45296", "m/d/yy;@"), ("45296.5", "yyyy-mm-dd hh:mm"),
+    ("DateSerial(2024, 1, 5)", "mmm d, yyyy"), ("0", "yyyy-mm-dd"), ("60", "d-mmm-yy"), ("0", 'd-mmm-yy;;"-"'), ("-5", 'yyyy;"neg"'), ('"abc"', "yyyy-mm-dd"),
+    ("45296.999999", "yyyy-mm-dd hh:mm:ss"), ("45296.999999", "yyyy-mm-dd hh:mm"), ("0.999999", "h:mm:ss"), ("0.99999999", "h:mm"), ("45296.99999999", "yyyy-mm-dd"),
+    ("1.5", "[h]:mm"), ("True", "yyyy-mm-dd"),
+]
+for k in range(0, len(SHOW_DATE_CELL), 5):
+    T("TShow5", f"sd_cell{k // 5 + 1:02d}", ws_("Shown"),
+      *[x for v, c in SHOW_DATE_CELL[k : k + 5] for x in (f'ws.Range("A1").NumberFormat = {q(c)}', f'ws.Range("A1").Value = {v}',
+                                                          'S: ws.Range("A1").Text')])
+TF("TShow5", "sd_formula", "Shown4", "J", ['=TEXT(A2,"mmm-yy")', '=TEXT(A2,"yyyymmdd")&"-"&TEXT(A6,"hhmm")', '=TEXT(DATE(2024,12,25),"dddd")', '="As of "&TEXT(A3,"d mmm yyyy")',
+                                           '=TEXT(A8,"yyyy")', '=TEXT(A20,"yyyy-mm-dd")', '=TEXT(TIME(13,5,0),"h:mm AM/PM")', '=TEXT(A3-A2,"[h]")',
+                                           '=TEXT(A2-A3,"d")', '=TEXT(EOMONTH(A2,0),"d mmm")', '=TEXT(A2:A3,"mmm")', '=TEXT(WEEKDAY(A2),"ddd")', '=TEXT(A2,"mmm")="Jan"'])
+# What VBA reads a cell of time beyond a day as: a Date or a Double
+T("TShow5", "sd_elapsed", ws_("Shown5"), *[x for c in ("[h]:mm", "[h]:mm:ss", "[mm]:ss", "[h]", "[m]", "[ss]", "h:mm", "[h]:mm;@", "[Red]h:mm", "[$-409]h:mm AM/PM")
+  for x in (f'ws.Range("L9").NumberFormat = "{c}"', 'ws.Range("L9").Value2 = 45296.5', 'S: TypeName(ws.Range("L9").Value)')])
+T("TShow5", "sd_elapsed_fill", ws_("Shown5"), *[x for c in ("[h]:mm", "[h]:mm:ss", "[h]", "[mm]:ss", "h:mm") for x in ('ws.Range("L9:L11").Clear', f'ws.Range("L9").NumberFormat = "{c}"',
+  'ws.Range("L9").Value2 = 1.5', 'ws.Range("L9").AutoFill ws.Range("L9:L11")', 'S: ws.Range("L10").Value2 & "|" & ws.Range("L11").Value2')])
+# The room a date needs: columns of Shown5 that show it whole, and columns too narrow or, for 2024-12-25 at 10, only just wide enough
+ROOM = [6, 7, 8, 9, 10, 11, 12, 14, 24, 27, 30, 34]
+for n, (v, c, wide, narrow) in enumerate([("45651", "dddd, mmmm d, yyyy", 11, (9, 10)), ("0.520833333333333", "h:mm AM/PM", 4, (3,)),
+                                          ("45651", "yyyy-mm-dd", 6, (4, 5))], 1):
+    T("TShow5", f"sd_room{n}", ws_("Shown5"), *[x for i in range(wide, 13) for x in (f"ws.Cells({n}, {i}).NumberFormat = {q(c)}", f"ws.Cells({n}, {i}).Value = {v}",
+                                                                                    f"S: ws.Cells({n}, {i}).Text")])
+    for i in narrow:
+        T("TShow8", f"sd_narrow{n}_{ROOM[i - 1]}", ws_("Shown5"), f"ws.Cells({n}, {i}).NumberFormat = {q(c)}", f"ws.Cells({n}, {i}).Value = {v}", f"S: ws.Cells({n}, {i}).Text")
+# Filters over dates. Rows 2 to 9 of Shown4 hold 5 Jan 2024, 25 Jan, 1 May, 31 Dec 2023, 5 Jan 12:00, the text 1/25/2024, 5 and 25 Jan 2025,
+# as numbers: A shown as yyyy-mm-dd, B as Excel's short date, C as d-mmm-yy, D as mmm-yy, E in General, F as times
+SHOWN_DATES = [45296, 45316, 45413, 45291, 45296.5, "1/25/2024", 5, 45682]
+SHOWN_DATE_SETUP = [ws_("Shown4"), *[f'ws.Range("{c}2:{c}9").NumberFormat = "{f}"' for c, f in (("A", "yyyy-mm-dd"), ("B", "m/d/yyyy"), ("C", "d-mmm-yy"), ("D", "mmm-yy"))]]
+
+
+def filter_dates(name, column, *criteria):
+    T("TShow6", name, *SHOWN_DATE_SETUP, *[x for f in criteria for x in (f'ws.Range("{column}1:{column}9").AutoFilter 1, {f}', "S: Vis(ws)")], "ws.AutoFilterMode = False")
+
+
+for k, col in enumerate("ABCDE", 1):
+    filter_dates(f"sd_more{k}", col, '">=1/25/2024"', '">=25/1/2024"', '">1/25/2024"', '"<1/25/2024"', '"<=1/5/2024"', '">=1/5/2024"', '"<5/1/2024"', '">=45316"', '"<45316"',
+                 '">=2024-01-25"', '">=25-Jan-2024"', '">=25-Jan-24"', '">=1/25/24"', '">=Jan 25, 2024"')
+    filter_dates(f"sd_is{k}", col, '"1/25/2024"', '"=1/25/2024"', '"25/1/2024"', '"2024-01-25"', '"=2024-01-25"', '"25-Jan-24"', '"Jan-24"', '"45316"', '"=45316"', '"1/25/24"',
+                 '"1/5/2024"', '"5/1/2024"', '"25-Jan-2024"', '"=*2024*"', '"=2024*"')
+    filter_dates(f"sd_not{k}", col, '"<>1/25/2024"', '"<>2024-01-25"', '"<>25-Jan-24"', '"<>45316"', '"<>25/1/2024"', '"<>1/5/2024"', '"<>*2024*"')
+    filter_dates(f"sd_given{k}", col, "DateSerial(2024, 1, 25)", "CLng(DateSerial(2024, 1, 25))", "CDbl(DateSerial(2024, 1, 25))", '">=" & DateSerial(2024, 1, 25)',
+                 '">=" & CLng(DateSerial(2024, 1, 25))', '">=" & Format(DateSerial(2024, 1, 25), "mm/dd/yyyy")', '">=" & Format(DateSerial(2024, 1, 5), "mm/dd/yyyy")',
+                 '"<" & Format(DateSerial(2024, 5, 1), "mm/dd/yyyy")', "DateSerial(2024, 1, 5)")
+    filter_dates(f"sd_list{k}", col, 'Array("2024-01-25", "2024-01-05"), xlFilterValues', 'Array("25-Jan-24", "5-Jan-24"), xlFilterValues', 'Array("1/25/2024", "1/5/2024"), xlFilterValues',
+                 'Array("Jan-24"), xlFilterValues', 'Array("45316", "5"), xlFilterValues', 'Array("1/25/24", "25/1/2024"), xlFilterValues',
+                 '">=1/1/2024", xlAnd, "<=1/31/2024"', '">=45292", xlAnd, "<=45322"', '"<1/1/2024", xlOr, ">=5/1/2024"')
+    T("TShow6", f"sd_find{k}", *SHOWN_DATE_SETUP, *[f'S: AddrOf(ws.Range("{col}1:{col}9").Find({q(w)}, LookIn:=xlValues, LookAt:={at}))' for w, at in (
+        ("2024-01-25", "xlWhole"), ("25-Jan-24", "xlWhole"), ("Jan", "xlPart"), ("2024", "xlPart"), ("1/25/2024", "xlWhole"), ("1/25/24", "xlWhole"), ("45316", "xlWhole"),
+        ("Jan-24", "xlWhole"), ("2023", "xlPart"), ("*-01-*", "xlWhole"))])
+filter_dates("sd_times", "F", '">=12:00"', '">=0.5"', '"12:00"', '"12:00 PM"', '"12:00:00"', '"<>12:00"', '">=1/25/2024 12:00"', '">1/5/2024 11:59"')
+# One number in two formats of dates, for RemoveDuplicates: G holds 45296 six times and 45316
+SHOWN_DUP = ["yyyy-mm-dd", "d-mmm-yy", "yyyy-mm-dd;@", "0", "mmm-yy", "yyyy-mm-dd", "mmm-yy"]
+T("TShow6", "sd_dup", ws_("Shown4"), *[f'ws.Range("G{r}").NumberFormat = "{f}"' for r, f in enumerate(SHOWN_DUP, 2)], 'ws.Range("G1:G8").RemoveDuplicates 1, xlYes',
+  *[x for r in range(2, 9) for x in (f'S: ws.Range("G{r}").Value2', f'S: ws.Range("G{r}").NumberFormat')])
+SHEETS += [("Shown4", [16] * 9 + [24], [["K"] * 7] + [[v, v, v, v, v, t, d] for v, t, d in zip(
+               [*SHOWN_DATES, None], [0.5, 0.25, 0.75, "12:00", 45316.5, 45316, 45296.5, 0, None], [45296] * 6 + [45316, None, None], strict=True)][:8]),
+           ("Shown5", ROOM, [])]
+
+# seconds that round at a half, which m is minutes, and codes longer than their digits
+SHOW_DATE2 = [
+    ("59.49 / 86400", "h:mm"), 
+    ("45296.546886574074", "m d s"), ("45296.546886574074", "m s m"), ("45296.546886574074", "h s m"), ("45296.546886574074", "s h m"), ("45296.546886574074", "h m h m"),
+    ("45296.546886574074", "h d/m/yyyy"), ("45296.546886574074", "h AM/PM, d/m/yyyy"), ("45296.546886574074", "h mmm m"), 
+    ("45296.546886574074", "s d m"), ("45296.546886574074", "m h s"), ("45296.546886574074", "h m s m"), ("45296.546886574074", "d/m h:m"),
+    ("45296.546886574074", "m mmm s"), ("45296.546886574074", 'm "x" s'), ("45296.546886574074", "m AM/PM s"), ("45296.546886574074", "h h m"), ("45296.546886574074", "s s m"),
+    ("45296.546886574074", "h m d m"), ("45296.546886574074", "yyyy-mm-dd-hh-mm-ss"), ("45296.546886574074", "m m h"), ("45296.546886574074", "m m s s"), ("0.20005", "hhh"), ("0.20005", "hhhh:mm"),
+    ("0.20005", "sss"), ("0.20005", "[m]:s"), ("0.20005", "h AM/PM:mm"), ("0", "mmm-yy"), ("38353", "y"), ("38353", "dddd"), ("0.25", "[h]:mm;@"), ("45296", "yyyy.mm.dd."),
+    ("45296", "h:mm;yyyy"), ("0.20005", "h.mm.ss"), ("0.20005", "ss.0 h"), ("0.20005", "h:mm:ss.0 AM/PM"), ("0.20005", "[ss].0"), ("0.20005", "[m]:ss.00"), ("-0.25", '0;"-"h:mm'),
+    ("45296", "[$-409]dddd, mmm d;@"), ("45296", "[$-409]d-mmm-yy"), ("45296", "[$-809]dddd dd mmmm"), 
+    ("45296", "mmmm d', yyyy"), ("45296", "yyyy!"), ("45296", "yyyy-mm-dd "), ("45296", "$yyyy"), ("45296", "(yyyy)"), ("45296", "d&m"), 
+]
+for k in range(0, len(SHOW_DATE2), 15):
+    T("TShow4", f"sd_more_text{k // 15 + 1:02d}", *[f"S: Application.WorksheetFunction.Text({v}, {q(c)})" for v, c in SHOW_DATE2[k : k + 15]])
+# Codes and times MacroPress leaves for Excel, one to a test: codes Excel refuses or shows oddly, another language, the region's own
+# date and time, a time within a hair of half a second (which way it rounds turns on the number's last binary digits)
+SHOW_DATE_LEFT = [
+    ("45296", "e"), ("45296", "[$-407]mmmm"), ("45296", "[$-F800]dddd, mmmm dd, yyyy"), ("0.54688712345", "h:mm:ss.0000"), ("0.54688712345", "ss.0#"),
+    ("0.546886574074074", "[$-F400]h:mm:ss AM/PM"), ("45296.546886574074", "m [s]"), ("1.5", "[h]:mm AM/PM"), ("1.5", "d [h]:mm"), ("1.5", "[h] h"),
+    ("1.5", "[h]:[mm]"), ("45296", "yyyy0"), ("45296", "0 yyyy"), ("45296", "yyyy.0"), ("45296", "yyyy%"), ("45296", "yyyy General"),
+    ("0.5", "h:mm 0"), ("0.5", "h.0"), ("0.5 / 86400", "h:mm:ss"), ("1.5 / 86400", "h:mm:ss"), ("2.5 / 86400", "h:mm:ss"),
+    ("47251.5 / 86400", "h:mm:ss"), ("47250.5 / 86400", "h:mm:ss"), ("86399.5 / 86400", "h:mm:ss"), ("45296 + 0.5 / 86400", "h:mm:ss"),
+    ("45296 + 47251.5 / 86400", "h:mm:ss"), ("45296 + 47250.5 / 86400", "h:mm:ss"), ("59.5 / 86400", "h:mm"), ("0.25 / 86400", "s.0"),
+    ("0.35 / 86400", "s.0"), ("0.125 / 86400", "s.00"), ("45296 + 0.25 / 86400", "s.0"), ("45296.546886574074", "[s] m"),
+    ("45296.546886574074", "[h]:mm mm"), ("45296", "[$-407]dd.mm.yyyy"), ("45296", "[$-409]ddd [$-407]ddd"), ("45296", "yyyy#"), ("45296", "yyyy?"),
+    ("45296", "@yyyy"),
+]
+for k, (v, c) in enumerate(SHOW_DATE_LEFT, 1):
+    T("TShow8", f"sd_left{k:02d}", f"S: Application.WorksheetFunction.Text({v}, {q(c)})")
+for k, (v, c) in enumerate((("-0.5", "[h]:mm"), ("-1", "yyyy-mm-dd"), ("2958466", "yyyy-mm-dd")), 1):  # # to the column's full width
+    T("TShow8", f"sd_no_date{k}", ws_("Shown"), f'ws.Range("A1").NumberFormat = {q(c)}', f'ws.Range("A1").Value = {v}', 'S: ws.Range("A1").Text')
+# What a filter reads as a date after > and <>, over A2:A9 of Shown6: 45316 (25 Jan 2024), that number as text, 5, "5", "1/25/2024", "abc", TRUE and 45316.5;
+# and a Date with a time, over B: 5 Jan 2024, 12:00, in the formats of a date with its time
+SHOWN6 = ws_("Shown6")
+for k, criteria in enumerate((
+    ('"<>45316"', '"<>5"', '"<>1/25/2024"', '"<>1/25/24"', '"5"', '"45316"', '">5"', '">=5"', '"<=1/25/2024"', '"<>abc"', '"<>TRUE"', '"<>2/30/2024"', '"<2/30/2024"', '"<>1/25/2024 12:00"', '"<>1/25/2024 12:00 PM"'),
+    ('">=1-25-2024"', '">=2024/1/25"', '">=25 Jan 2024"', '">=25 January 2024"', '">=January 25, 2024"', '">=1.25.2024"', '">=20240125"', '">=Jan 2024"', '">=Jan-2024"', '">=1/2024"',
+     '">=25-JAN-2024"', '">=1/25/2024 0:00"', '">1/25/2024 11:59 AM"', '">=01/25/2024 00:00:00"'),
+    ('"<1/25/29"', '"<1/25/30"', '"<1/25/49"', '"<1/25/50"', '"<1/25/99"', '">=1/25/00"', '"<1/25/1900"', '"<1/25/1899"', '"<1/25/9999"', '"<1/25/10000"', '">=1/25/024"', '">=2024-1-5"', 
+     '">=2024-01-25T00:00:00"'),
+), 1):
+    T("TShow6", f"sd_reads{k}", SHOWN6, *[x for f in criteria for x in (f'ws.Range("A1:A9").AutoFilter 1, {f}', "S: Vis(ws)")], "ws.AutoFilterMode = False")
+T("TShow6", "sd_reads4", SHOWN6, *[f'ws.Range("B{r}").NumberFormat = "{f}"' for r, f in enumerate(("m/d/yyyy h:mm", "m/d/yyyy", "yyyy-mm-dd hh:mm", "m/d/yyyy h:mm:ss AM/PM", "General", "h:mm"), 2)],
+  *[x for f in ('"1/5/2024 12:00"', '"1/5/2024 12:00:00 PM"', '">=" & Format(DateSerial(2024, 1, 5), "yyyy-mm-dd")', '"<>" & Format(DateSerial(2024, 1, 5), "mm/dd/yyyy")')
+    for x in (f'ws.Range("B1:B9").AutoFilter 1, {f}', "S: Vis(ws)")], "ws.AutoFilterMode = False")
+SHEETS += [("Shown6", [16, 24], [["K", "L"], *[[a, b] for a, b in zip((45316, "45316", 5, "5", "1/25/2024", "abc", True, 45316.5), (45296.5,) * 6 + (45296, None), strict=True)]])]
+
+# A filter for a date's text, alone and in a list: the dates of Shown7's A2:A9, 5 Jan 2024, 25 Jan, 1 May, 31 Dec 2023, 5 Feb 2024, 12 Nov, 5 Jan 2025, 6 Sep 2024
+SHOWN7 = [45296, 45316, 45413, 45291, 45327, 45608, 45662, 45541]
+SHOWN7_TEXTS = [
+    ("d-mmm-yy", "5-Jan-24", "1-May-24", "31-Dec-23", "12-Nov-24"), ("dd-mmm-yy", "05-Jan-24", "01-May-24", "31-Dec-23", "12-Nov-24"),
+    ("dd-mmm-yyyy", "05-Jan-2024", "01-May-2024", "31-Dec-2023", "12-Nov-2024"), ("d-mmm", "5-Jan", "1-May", "31-Dec", "12-Nov"),
+    ("mmm-yy", "Jan-24", "May-24", "Dec-23", "Nov-24"), ("dd/mm/yyyy", "05/01/2024", "01/05/2024", "31/12/2023", "12/11/2024"),
+    ("d/m/yyyy", "5/1/2024", "1/5/2024", "31/12/2023", "12/11/2024"), ("mm/dd/yyyy", "01/05/2024", "05/01/2024", "12/31/2023", "11/12/2024"),
+    ("m/d/yy;@", "1/5/24", "5/1/24", "12/31/23", "11/12/24"), ("mmm d, yyyy", "Jan 5, 2024", "May 1, 2024", "Dec 31, 2023", "Nov 12, 2024"),
+    ("d mmm yyyy", "5 Jan 2024", "1 May 2024", "31 Dec 2023", "12 Nov 2024"), ("mmmm yyyy", "January 2024", "May 2024", "December 2023", "November 2024"),
+    ("yyyy-mm-dd", "2024-01-05", "2024-05-01", "2023-12-31", "2024-11-12"), ("yyyymmdd", "20240105", "20240501", "20231231", "20241112"),
+    ("dddd", "Friday", "Wednesday", "Sunday", "Tuesday"), ("yyyy", "2024", "2023", "2025", "24"), ("dd.mm.yyyy", "05.01.2024", "01.05.2024", "31.12.2023", "12.11.2024"),
+    ("d", "5", "1", "31", "12"), ("mm/dd/yyyy hh:mm", "01/05/2024 00:00", "05/01/2024 00:00", "12/31/2023 00:00", "11/12/2024 00:00"),
+]
+for k, (code, a, b, c, d) in enumerate(SHOWN7_TEXTS, 1):
+    T("TShow7", f"sd_text_of{k:02d}", ws_("Shown7"), f'ws.Range("A2:A9").NumberFormat = "{code}"',
+      *[x for f in (f'"{a}"', f'"={a}"', f'"{b}"', f'"{c}"', f'"{d}"', *[f"Array({', '.join(map(q, t))}), xlFilterValues" for t in ((a,), (b,), (c,), (d,), (a, b), (b, a), (c, d), (a, b, c, d))],
+                    f'"{a}", xlOr, "{b}"', f'"<>{c}"' if k not in (4, 5) else '"<>5"')
+        for x in (f'ws.Range("A1:A9").AutoFilter 1, {f}', "S: Vis(ws)")], "ws.AutoFilterMode = False")
+# The day of Excel's own d-mmm-yy and d-mmm: a filter shows it as the region writes it, 05 on the Mac that recorded, where the cell shows 5
+T("TShow7", "sd_region", ws_("Shown7"), *[x for code, texts in (("d-mmm-yy", ("5-Jan-24", "05-Jan-24")), ("d-mmm", ("5-Jan", "05-Jan")), ("d-mmm-yy;@", ("5-Jan-24", "05-Jan-24")), ("d-mmm;@", ("5-Jan", "05-Jan")))
+  for x in (f'ws.Range("A2:A9").NumberFormat = "{code}"', 'S: ws.Range("A2").Text', *[y for t in texts for y in (f'ws.Range("A1:A9").AutoFilter 1, "{t}"', "S: Vis(ws)")])], "ws.AutoFilterMode = False")
+# Dates a filter is given that MacroPress leaves for Excel: without a year, spelled otherwise, past 23:59, a Date with a time or in a list
+for k, (code, f) in enumerate((("mmm-yy", '"<>Jan-24"'), ("m/d/yyyy", '">=1/25"'), ("m/d/yyyy", '">=jan 25 2024"'), ("m/d/yyyy", '">=24-1-5"'), ("m/d/yyyy", '">=1/5/2024 24:00"'),
+                               ("m/d/yyyy h:mm", "DateSerial(2024, 1, 5) + TimeSerial(12, 0, 0)"), ("h:mm", "TimeSerial(0, 0, 1)"), ("m/d/yyyy", "Array(DateSerial(2024, 1, 5)), xlFilterValues"),
+                               ("d-mmm-yy", "Array(DateSerial(2024, 1, 5), DateSerial(2024, 1, 25)), xlFilterValues")), 1):
+    T("TShow8", f"sd_filter_left{k}", ws_("Shown7"), f'ws.Range("A2:A9").NumberFormat = "{code}"', f'ws.Range("A1:A9").AutoFilter 1, {f}', "S: Vis(ws)", "ws.AutoFilterMode = False")
+SHEETS += [("Shown7", [30], [["K"], *[[v] for v in SHOWN7]])]
+
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

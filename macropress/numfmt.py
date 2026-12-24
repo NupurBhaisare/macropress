@@ -68,6 +68,11 @@ def vba_code(code):
     return re.sub(r'("[^"]*"|\[[^\]]*\]|\\.|_.|\*.)|\$', lambda m: m.group(1) or "\\$", code)
 
 
+def _letters(code):
+    """The first section of a format code without its literals, colours and conditions, and [h] as the hours it is."""
+    return _LITERALS.sub("", re.sub(r"(?i)\[(h+|s+)\]", r"\1", code)).split(";")[0]
+
+
 def is_date_format(code):
     """Whether VBA reads a number so formatted as a Date: its format shows a day, a month or a year. A format of
     hours, minutes and seconds alone (h:mm, [h]:mm:ss, mm:ss) reads as a Double."""
@@ -75,7 +80,7 @@ def is_date_format(code):
         return False
     if code.startswith(REGIONAL):
         raise VBANotImplemented(f"reading a cell formatted with {code}")
-    first = _LITERALS.sub("", code).split(";")[0]
+    first = _letters(code)
     first = re.sub(r"(?i)am/pm|a/p|(?<=s)\.0+", "", first)  # ss.00 is seconds, not digits
     if re.search(r"[0#?]", first):
         return False
@@ -91,7 +96,7 @@ def is_time_format(code):
     """Whether a format shows a time of day and no date (h:mm, h:mm:ss AM/PM): what a fill counts on by hours."""
     if not code or code in ("General", TEXT) or is_date_format(code):
         return False
-    first = _LITERALS.sub("", code).split(";")[0]
+    first = _letters(code)
     return not re.search(r"[0#?]", first) and bool(re.search(r"[hs]", first, re.I))
 
 

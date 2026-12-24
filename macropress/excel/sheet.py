@@ -3,8 +3,8 @@
 import re
 
 from ..errors import VBANotImplemented, VBARuntimeError
-from ..numfmt import after_entry
-from ..showing import shown, shown_of_text
+from ..numfmt import BUILTIN_FORMATS, after_entry
+from ..showing import shown, shown_of_text, shows_a_date
 from ..values import (
     NOTHING,
     VBAObject,
@@ -33,6 +33,22 @@ def _as_read(new, read, text):
         return new
     same = read.password.matches(text) if read.password is not None else not text
     return read if same else new
+
+
+_REGION_DATES = {BUILTIN_FORMATS[n] for n in (14, 15, 16, 22)}  # written by the machine's region (recorded)
+
+# How wide a character is at most, in digits, in Calibri and Arial, which workbooks start with: the wider of the two
+_WIDTHS = {
+    **dict.fromkeys("0123456789$#", 1), **dict.fromkeys("abdeghnopqu", 1.05), **dict.fromkeys("ckvxyzs", 0.92),
+    **dict.fromkeys("fijlrtI", 0.7), **dict.fromkeys(" ,.:;'!", 0.56), **dict.fromkeys("-()", 0.61), "/": 0.8,
+    **dict.fromkeys("ABEFJKLPSTVXYZ", 1.2), **dict.fromkeys("CDGHNOQRU", 1.42), "m": 1.6, "w": 1.45, "M": 1.7, "W": 1.8,
+}  # fmt: skip
+_SPARE = 0.25  # of a digit: what rounding to whole pixels may take
+
+
+def _room_for(text):
+    """The room text needs in a column at most, in digits."""
+    return sum(_WIDTHS.get(ch, 2) for ch in text) + _SPARE
 
 
 class Sheet(VBAObject):
@@ -102,9 +118,10 @@ class Sheet(VBAObject):
         """Range.Text: what the cell shows. Text shows whole. A number, TRUE or an error shows whole only where its
         column has room for it; where it has not, Excel rounds the number to fit or shows ####, which is not
         modelled: it turns on the column's width and its font."""
-        text = self.cell_text(r, c)
-        if text and not isinstance(self.raw_value(r, c), str):
-            if len(text) > self.room(c):
+        text, v = self.cell_text(r, c), self.raw_value(r, c)
+        if text and not isinstance(v, str):
+            dated = isinstance(v, (int, float)) and shows_a_date(float(v), self.format_at(r, c))
+            if not self._fits(text, c, dated):
                 raise VBANotImplemented(
                     f"the displayed text of {self.name}!{col_letters(c)}{r}: {text} may not fit its column as it stands"
                 )
@@ -114,6 +131,14 @@ class Sheet(VBAObject):
                     "changed, which is not modelled"
                 )
         return text
+
+    def _fits(self, text, c, dated):
+        """Whether a column surely shows a number's text whole. A date is measured by its letters, as Wednesday is
+        wider than its nine characters; another number is rounded to the digits there is room for, letters or not."""
+        width = next((w for first, last, w in self.col_widths if first <= c <= last), self.default_width)
+        if c not in self.hidden_cols and dated:
+            return _room_for(text) <= width - 0.71
+        return max(len(text), _room_for(text) - _SPARE if any(ch.isalpha() for ch in text) else 0) <= self.room(c)
 
     def room(self, c):
         """How many characters of the default font a column shows."""
@@ -133,6 +158,8 @@ class Sheet(VBAObject):
             return str(v)
         number = isinstance(v, (int, float))
         text = shown(float(v), cell.numfmt) if number else shown_of_text(str(v), cell.numfmt)
+        if number and cell.numfmt in _REGION_DATES:
+            self.book.app.note("DATE-SHOWN-US")
         if text is None:
             raise VBANotImplemented(
                 f"the displayed text of {self.name}!{col_letters(c)}{r}: "

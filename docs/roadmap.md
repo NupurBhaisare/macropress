@@ -18,9 +18,9 @@ split into eight groups. Each can be built, checked against Excel and released b
 | # | Group | Stops macros today at | Needs | Size |
 | --- | --- | --- | --- | --- |
 | 1 | [First lines of a recorded macro](#1-the-first-lines-of-a-recorded-macro) | `.Font`, unless told to pass over it (1.1 to 1.5 are done) | nothing | small, five pieces |
-| 2 | [Worksheet functions](#2-worksheet-functions) | `TEXT` of a date (2.1 to 2.6 are done, `TEXT` of numbers by 4.1) | nothing | large, ships in slices |
+| 2 | [Worksheet functions](#2-worksheet-functions) | nothing known (2.1 to 2.6 are done, `TEXT` by 4.1 and 4.2) | nothing | large, ships in slices |
 | 3 | [Finding and collecting](#3-finding-and-collecting) | `Scripting.Dictionary` (the rest is done) | nothing (a Windows recording for `Dictionary`) | medium |
-| 4 | [Numbers as text](#4-numbers-as-text) | `.Text` and `TEXT()` of a date, `Format(x, "mmm-yy")` (4.1 is done) | 1 | medium |
+| 4 | [Numbers as text](#4-numbers-as-text) | `Format(x, "mmm-yy")` (4.1 and 4.2 are done) | 1 | medium |
 | 5 | [Appearance](#5-appearance) | `Font`, `Interior`, `Borders`, `ColumnWidth`, `Merge` | 1, 4 | large |
 | 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Rows.Delete`, `Insert`, `Sheets.Add`, `Sheets.Copy` | 3 for filtered deletes, 5 for copies | very large |
 | 7 | [Other workbooks and files](#7-other-workbooks-and-files) | `Workbooks.Open`, `SaveAs`, `Open … For Output`, Outlook | 4, 5, 6 | very large |
@@ -384,6 +384,14 @@ turns to an exponent below it, unless 9 decimals show all of the number; `##0.0E
 `TEXT` gives a space for `_x` and nothing for `*x`; a filter's wildcard never finds a number, and its `<>` goes by a
 number's value. Left open: fractions, `[Color10]` (`TEXT` refused it on the Mac that recorded, whose region is not
 the US), and a filter for an amount with a `$` (found nothing there, where `$` is not the region's sign).
+
+4.2 done, recorded from Excel first (143 tests). What it settled: an hour makes the next `m` minutes whatever stands
+between them (`h d/m`), a second the `m` just before it; a time is rounded to the second, or to the decimals shown,
+before it is cut off; which way an exact half second goes turns on the number's last binary digits (0.5 s and 1.5 s
+go up, 2.5 s down), so those stop; a filter's date after `>`, `<` or `<>` is read month first even where the region
+writes days first, but Excel's own `d-mmm-yy` and `d-mmm` are filtered as the region writes them, not as the cell
+shows them; a `Date` with a time given to a filter found nothing in any format. Left open: other languages, a date
+without its year in a filter (Excel fills in today's), and columns only just wide enough.
 
 - **Sections**: positive; negative; zero; text. Conditions (`[>=100]`). Colours, which text ignores. A format with
   one section adds the minus sign; one with a negative section does not.

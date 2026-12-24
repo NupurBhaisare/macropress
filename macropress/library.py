@@ -15,8 +15,8 @@ from . import entry, formula as fx
 from .errors import VBANotImplemented
 from .formula import Array, XLError, _Err, finite, num, text, truth
 from .numfmt import BUILTIN_FORMATS, is_date_format, is_time_format
-from .showing import section_count, shown, shown_of_text
-from .values import fifteen
+from .showing import is_no_date, section_count, shown, shown_of_text
+from .values import LAST_DAY as _LAST, calendar_day as _calendar, fifteen
 
 
 def _fail(code):
@@ -221,18 +221,6 @@ def f_product(ev, args):
 # does; the functions that count months (EOMONTH, EDATE) go by the calendar, in which February 1900 has 28 days.
 
 _EPOCH = dt.date(1899, 12, 30)
-_LAST = 2958465  # 31 December 9999
-
-
-def _calendar(serial):
-    """(year, month, day) of a whole serial number as DATE and DAY have it: serial 0 is the 0th of January 1900, 60
-    the 29th of February."""
-    if serial == 0:
-        return 1900, 1, 0
-    if serial == 60:
-        return 1900, 2, 29
-    d = _EPOCH + dt.timedelta(days=serial + (1 if serial < 60 else 0))
-    return d.year, d.month, d.day
 
 
 def _first_of(year, month):
@@ -712,7 +700,8 @@ def f_rept(ev, args):
 
 def f_text(ev, args):
     """TEXT: a value as a number format shows it. Text that reads as a number is taken as one (TEXT("007","@") is 7);
-    TRUE and FALSE stand as they are. A format of more than four sections is #VALUE!."""
+    TRUE and FALSE stand as they are. A format of more than four sections is #VALUE!, and so is a number that is no
+    date under a format of dates."""
     v, code = fx.scalar(ev.ev(args[0])), text(ev.ev(args[1]))
     if isinstance(v, XLError):
         raise _Err(v)
@@ -725,6 +714,8 @@ def f_text(ev, args):
         v = v if number is None else number
     out = shown_of_text(v, code, fills=True) if isinstance(v, str) else shown(num(v), code, fills=True)
     if out is None:
+        if not isinstance(v, str) and is_no_date(num(v), code):
+            _fail("#VALUE!")
         raise VBANotImplemented(f"TEXT with the number format {code!r}, whose text is not known")
     return out
 

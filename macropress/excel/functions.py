@@ -137,7 +137,7 @@ class WorksheetFunction(VBAObject):
             v = e.err
         except ZeroDivisionError:
             v = XLError("#DIV/0!")
-        if early:
+        if early and fname != "TEXT":  # which takes any value, and answers a date as a number
             texts = any(one and n[0] == "const" and _is_text(n[1]) for one, n in zip(one_value, nodes, strict=True))
             if isinstance(v, XLError) and texts:  # error 13 first, from a parameter declared as a number?
                 raise VBANotImplemented(f"WorksheetFunction.{name} failing on text, which VBA may refuse as a type")

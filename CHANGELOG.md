@@ -114,7 +114,12 @@ The first public release.
 - **Numbers as text** ([roadmap](docs/roadmap.md), 4.1), recorded from Excel first (32 more tests in the parity
   suite): one reader of number formats for `Range.Text`, filters, `Find` and the worksheet function `TEXT`, new in
   formulas and from VBA. It reads sections, conditions, thousands and scaling commas, percentages, exponents, currency
-  signs and text in a format, and General for numbers of any length. Dates, times and fractions still stop the run.
+  signs and text in a format, and General for numbers of any length. Fractions still stop the run.
+- **Dates and times as text** ([roadmap](docs/roadmap.md), 4.2), recorded from Excel first (143 more tests in the
+  parity suite): the same reader, so `Range.Text`, filters, `Find` and `TEXT` read `m/d/yyyy`, `mmm-yy`,
+  `dddd, mmmm d, yyyy`, `h:mm AM/PM`, `[h]:mm`, `ss.00` and the rest, with names in English. Filters take dates:
+  `">=1/25/2024"` compares the cells' dates, `"1/25/2024"` finds the cells that show it. `RemoveDuplicates` tells two
+  date formats apart by what they show.
 
 ### Fixed
 
@@ -122,6 +127,11 @@ Found by running those macros in both Excel and MacroPress and comparing every a
 
 - **Filters on numbers**: a wildcard found numbers by the text they show (`1*` a 1250), and `<>` left out a number that
   showed the text given. Excel's wildcards find text alone, and its `<>` goes by a number's value.
+- **Filters on dates**: `">=1/25/2024"` compared the date as text, so it hid every date without saying so, and
+  `"<>1/25/2024"` hid none. After a comparison Excel takes a date as its number. `"<>5"` also hid the text "5", which
+  Excel keeps.
+- **Hours beyond a day**: a cell formatted `[h]:mm` read as a `Date`, and filling down from it counted by days. Excel
+  reads a `Double` and counts by hours; the fill now stops the run, as it does for `h:mm`.
 - **Errors of dynamic arrays**: `#SPILL!` and `#CALC!` read from VBA as error 2015 (`CStr` gave "Error 2015"); they
   are 2045 and 2050, as in Excel, and `CVErr` gives them. A function worked out for each value of an array that
   hands back an array each time (`=SEQUENCE(A1:A2)`) stopped the run; each shows its first value, as in Excel.

@@ -1,7 +1,9 @@
 """AutoFilter: the criteria a column can carry, and applying them to a sheet's rows."""
 
+import datetime as dt
 import re
 
+from ..entry import date_in
 from ..errors import VBANotImplemented
 from ..values import (
     default_value,
@@ -85,10 +87,10 @@ class OpCriterion(Criterion):
             if is_numeric_value(value) and _is_pattern(operand):  # a wildcard finds text alone: *K not 1.2K
                 return False
             return wildcard_regex(operand).fullmatch(_shown(sheet, r, c)) is not None
-        if op == "<>":  # "is not": a number by its value, so it is never a text, not even the one it shows
+        if op == "<>":  # "is not": a number by its value, so it is never a text, not even one that reads as it
             if is_numeric_value(value):
                 return number is None or float(value) != number
-            return wildcard_regex(operand).fullmatch(_shown(sheet, r, c)) is None
+            return number is not None or wildcard_regex(operand).fullmatch(_shown(sheet, r, c)) is None
         if numbers:  # more or less than a number: only a number is, never text that reads as one
             a, b = float(value), number
         elif number is None and isinstance(value, str) and value != "":  # before or after a text: only text is
@@ -127,14 +129,28 @@ class UnsupportedCriterion(Criterion):
 OPS = (">=", "<=", "<>", ">", "<", "=")
 
 
+def criterion_text(value, listed=False):
+    """What a filter is given, as text: a Date as 1/25/2024, which finds the cells that show it so. One with a time,
+    or in a list of values, found nothing in Excel in any format tried: not modelled."""
+    if isinstance(value, dt.datetime) and (listed or value.time() != dt.time()):
+        raise VBANotImplemented(
+            f"a filter given the Date {to_str(value)}" + (" in a list" if listed else ", with a time")
+        )
+    return to_str(value)
+
+
 def criterion_from_text(value):
+    """The criterion a macro's text stands for. A date in it is the number it is after >, <, >=, <= and <>, which
+    compare values; after = it is text, which finds the cells that show it."""
     value = default_value(value)
     if is_numeric_value(value):
         return OpCriterion("=", format_double(float(value)))
-    text = to_str(value)
+    text = criterion_text(value)
     for op in OPS:
         if text.startswith(op):
-            return OpCriterion(op, text[len(op) :])
+            operand = text[len(op) :]
+            date = date_in(operand) if op != "=" else None
+            return OpCriterion(op, operand if date is None else repr(float(date)).removesuffix(".0"))
     return OpCriterion("=", text)
 
 

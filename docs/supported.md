@@ -142,12 +142,26 @@ formats, protection, fills, cuts, `RemoveDuplicates` and worksheet functions lis
   to divide by a thousand (`0.0,,"M"`), `%`, `E+00`, `"text"`, `\x`, `_x` (a space) and currency signs (`$`, `£`,
   `[$€-407]`). Rounding is half away from zero, on 15 digits. A format of one section writes the minus itself, though
   not on a number it shows as zero (`-0.001` under `0.00` is `0.00`); a section for negative numbers alone writes its
-  own or none. Formats of dates, times and fractions are not read yet, nor `[Color10]`.
+  own or none. Fractions are not read yet, nor `[Color10]`.
+- **Dates and times as text**, for the same four: `d` to `dddd`, `m` to `mmmmm`, `yy` and `yyyy`, `h`, `m` and `s` with
+  their zeros, `AM/PM` and `A/P`, seconds with up to three decimals (`ss.00`), hours, minutes or seconds beyond a day
+  (`[h]:mm`), with names in English (`[$-409]`, `[$-809]`). `m` is minutes after an hour or before a second, and a
+  month otherwise. A time is rounded to the second first and then cut off, so 12:29:59.6 is `12:30` under `h:mm`.
+  Day 0 is `1900-01-00` and day 60 `1900-02-29`, as Excel's calendar has them. A negative number, or one past the year
+  9999, is no date: `TEXT` is `#VALUE!`, and a cell, which shows `####`, stops the run. So do another language
+  (`[$-407]`), the region's own long date and time (`[$-F800]`, `[$-F400]`), a digit or `General` beside a date's
+  letters, and a time on the very half of the last second shown, which Excel rounds either way. `Text` gives a date
+  only where its column surely has room for it.
 - **A filtered range**: a value, an array, a clear, a number format or a fill reaches only the rows the filter shows,
   as in Excel, and so does one cell copied over it; a block of cells pasted there lands whole. A filter matches the
   text each cell shows (`1,250.00`, not `1250`), without regard to case or to the spaces around it. A wildcard finds
   text alone, never a number (`*K` passes over a 1234.5 shown as `1.2K`), and `<>` compares a number by its value, so
   `<>1.2K` keeps it. A filter for an amount with a `$` stops the run.
+- **A filter for a date**: `"1/25/2024"`, or a `Date` without a time, finds the cells that show just that text. After
+  `>`, `>=`, `<`, `<=` and `<>` a date stands for its number, however the cells show it. It is read month first
+  whatever the region (`1/25/2024`, `1/25/24`), and as `2024-01-25`, `25-Jan-2024`, `Jan 25, 2024` or `1/2024`, with a
+  time after it or not; text that is no such date (`25/1/2024`) is compared as text, as in Excel. A date without its
+  year (`>=1/25`), one spelled another way, and a `Date` with a time or in a list of values stop the run.
 
 ## Protection and hidden sheets
 
@@ -273,7 +287,7 @@ shapes and comments.
   value); `Header:=xlGuess`; one cell, several areas or whole rows; a protected sheet; hidden rows or columns; merged
   cells, tables and spilled arrays; rows formatted whole; whole columns with nothing in their first row, and columns
   formatted whole past the cells in use; text beyond ASCII and Latin-1's letters; one number in two formats of which
-  MacroPress cannot write out both (a format of dates alone, as `yyyy-mm-dd`, is told apart from General).
+  MacroPress cannot write out both.
 
 ## How a sheet looks (`--skip-appearance`)
 
@@ -412,7 +426,7 @@ and dynamic arrays that spill (`=A1:A5*2`, `FILTER`, `SORT`, `SEQUENCE`) are all
 - **Text**: `FIND` (case counts, no wildcards), `SEARCH`, `SUBSTITUTE` (the nth searched for from the character after
   each found: `=SUBSTITUTE("aaa","aa","b",2)` is "ab"), `REPLACE`, `REPT`, `TEXT` (the number formats above, a fill
   giving nothing; text that reads as a number is one, so `=TEXT("007","@")` is "7"; more than four sections is
-  `#VALUE!`; a format of dates is left for Excel), `EXACT`, `PROPER` (a letter after anything but a letter in
+  `#VALUE!`), `EXACT`, `PROPER` (a letter after anything but a letter in
   capitals: "It'S"), `TEXTJOIN`, `CLEAN`, `VALUE`, `N`, `T`, `UNICHAR` and `UNICODE`. `CHAR` and `CODE` read codes 128
   to 255 as Windows does (Windows-1252), where Excel for Mac reads them as Mac Roman. A result of more than 32,767
   characters is `#VALUE!`.
@@ -486,7 +500,7 @@ Excel reads and writes numbers and dates the way the machine's regional settings
 settings: `.` for decimals, `,` between thousands, and dates month first. Where the result would turn on the
 settings, MacroPress either stops (a date typed as text into a cell, a currency sign in text read as a number) or
 goes by US settings and says so in the report: a date turned into text is `1/31/2024`, text such as `"1/5/2024"`
-given to `CDate` is the 5th of January, and Excel's own short date format is named `m/d/yyyy`.
+given to `CDate` is the 5th of January, and Excel's own short date format is named `m/d/yyyy` and shows dates so.
 
 Where Excel for Windows and Excel for Mac differ, MacroPress follows Windows: `#If Mac` is false, and `DateDiff`
 counts the hour and day boundaries crossed.

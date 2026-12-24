@@ -2,10 +2,8 @@
 that are the same in the columns given is kept, the rows kept are written again from the top of the range, as Sort
 writes them, and the rest of the range is cleared as Clear clears it, General and locked."""
 
-import re
-
 from ..errors import VBANotImplemented
-from ..showing import shown
+from ..showing import shown, shows_a_date
 from ..values import VBAArray, VBAObject, XLError, default_value, to_long
 from .constants import MAX_COL, MAX_ROW
 from .sorting import rewrite_rows
@@ -135,20 +133,13 @@ def _column_keys(sheet, rows, c):
         elif len(formats[v]) == 1:  # one format, so shown alike
             out.append(("number", v))
         else:
-            out.append(("number", v, _shown(sheet, r, c, v, formats[v])))
+            out.append(("number", v, _shown(sheet, r, c, v)))
     return out
 
 
-_PLAIN_DATE = re.compile(r"[ymd]+(?:[-/][ymd]+)+", re.IGNORECASE)
-
-
-def _shown(sheet, r, c, v, codes):
-    """How a number shows, where it has other formats in the column too (codes): its text, or the format itself where
-    that is one of dates alone, as yyyy-mm-dd or d/m/yy, which shows a dash or a slash that General, plain digits and
-    percentages never show (dates are not written out yet: two such formats are not told apart)."""
+def _shown(sheet, r, c, v):
+    """How a number shows, where it has other formats in the column too: its text, which for a date does not turn on
+    the column's width."""
     code = sheet.format_at(r, c)
-    if shown(float(v), code) is not None or v < 0 or not _PLAIN_DATE.fullmatch(code or ""):
-        return sheet.shown_text(r, c)  # raises where the text is not known
-    if sum(shown(float(v), k) is None for k in codes) > 1:
-        raise VBANotImplemented("RemoveDuplicates comparing one number in two formats not written out yet")
-    return ("date", code)
+    text = shown(float(v), code) if shows_a_date(float(v), code) else None
+    return sheet.shown_text(r, c) if text is None else text  # raises where the text is not known

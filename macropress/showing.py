@@ -1,23 +1,33 @@
 """How a value shows as text under a number format: what a cell shows of it, what a filter and Find match, and what
-TEXT gives. Numbers for now: a format of dates, times or fractions is not read. Written to Excel's recorded answers
-(tests/parity, modules TShow1 to TShow3); where those leave the text open there is none, and the caller stops."""
+TEXT gives. Numbers, dates and times; a format of fractions is not read. Written to Excel's recorded answers
+(tests/parity, modules TShow1 to TShow6); where those leave the text open there is none, and the caller stops."""
 
+import math
 import re
 from decimal import ROUND_HALF_UP, Decimal, localcontext
 from functools import lru_cache
 
-from .values import fifteen
+from .values import LAST_DAY, MONTH_NAMES, calendar_day, fifteen
 
 
 class _Unread(Exception):
     """A format code, or a number under it, whose text is not known."""
 
 
-# "text", [colour], [condition] or [$sign-language], an escaped \\x, a space as wide as x (_x), a fill (*x)
-_TOKEN = re.compile(r'"[^"]*"|\[[^\]]*\]|\\.|[_*].|(?i:general)|E[-+]|.', re.S)
+# "text", seconds with their decimals (ss.00, [s].0), [colour], [condition], [$sign-language] or [h], an escaped \\x, a
+# space as wide as x (_x), a fill (*x), AM/PM, and a run of one letter of a date
+_TOKEN = re.compile(
+    r'"[^"]*"|(?i:\[s+\]|s+)(?:\.0+)?|\[[^\]]*\]|\\.|[_*].|(?i:general|am/pm|a/p)|E[-+]|(?i:y+|m+|d+|h+)|.', re.S
+)
 _COLOURS = {"[black]", "[blue]", "[cyan]", "[green]", "[magenta]", "[red]", "[white]", "[yellow]"}
 _CONDITION = re.compile(r"\[(<=|>=|<>|<|>|=)(-?\d+(?:\.\d+)?)\]")
-_SIGN = re.compile(r"\[\$([^\]-]*)(?:-([0-9A-Fa-f]{1,4}))?\]")  # a longer number names other digits too
+_SIGN = re.compile(r"\[\$([^\]-]*)(?:-([0-9A-Fa-f]{1,4}|en-US))?\]")  # a longer number names other digits too
+_ENGLISH = {None, "409", "809", "en-US"}  # the languages whose names of days and months are known
+_ELAPSED = re.compile(r"\[(h+|m+|s+)\](?:\.(0+))?", re.I)
+_SECONDS = re.compile(r"(s+)(?:\.(0+))?", re.I)
+_UNITS = {"y": "year", "m": "month", "d": "day", "h": "hour"}
+_OF_A_DATE = {"year", "month", "day", "hour", "minute", "second", "half", "elapsed"}
+_WEEKDAYS = ("Saturday", "Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday")  # serial 0 is a Saturday
 _BARE = set("$-+()!^&'~{}<>= £€¥x")  # what stands for itself without quotes
 _HOLDS = {
     "<": lambda x, n: x < n, "<=": lambda x, n: x <= n, ">": lambda x, n: x > n, ">=": lambda x, n: x >= n,
@@ -27,13 +37,19 @@ _HOLDS = {
 
 class _Section:
     """One of the parts a format code has between its semicolons: a list of (kind, text), the kind one of literal,
-    fill, digit, point, comma, exponent, general and text (@), and the condition it is for."""
+    fill, digit, point, comma, exponent, general, text (@) and those of a date, and the condition it is for."""
 
     def __init__(self, tokens):
-        self.parts, self.condition = [], None
+        self.parts, self.condition, self.languages, self.decimals = [], None, set(), 0
         for token in tokens:
             self._read(token)
         self.kinds = {kind for kind, _ in self.parts}
+        self.of_dates = bool(self.kinds & _OF_A_DATE)
+        if self.of_dates:
+            self._check_date()
+            self._tell_minutes()
+        elif "mark" in self.kinds:  # a fraction's /
+            raise _Unread
 
     def _read(self, token):
         first, add = token[0], self.parts.append
@@ -45,6 +61,9 @@ class _Section:
                 self.condition = (condition.group(1), float(condition.group(2)))
             elif sign is not None and not (sign.group(2) or "").upper().startswith("F"):  # F800: the system's own date
                 add(("literal", sign.group(1)))
+                self.languages.add(sign.group(2))
+            elif _ELAPSED.fullmatch(token):
+                self._add_seconds("elapsed", _ELAPSED.fullmatch(token))
             elif token.lower() not in _COLOURS:
                 raise _Unread
         elif first == "\\" and len(token) == 2:
@@ -61,10 +80,56 @@ class _Section:
             add(("digit", token))
         elif token in (".", ",", "@", "%"):
             add(({".": "point", ",": "comma", "@": "text", "%": "percent"}[token], token))
+        elif token.lower() == "am/pm" or token in ("A/P", "a/p"):
+            add(("half", token if len(token) == 3 else "AM/PM"))
+        elif first.lower() in _UNITS:
+            add((_UNITS[first.lower()], token.lower()))
+        elif first in "sS":
+            self._add_seconds("second", _SECONDS.fullmatch(token))
+        elif token in ("/", ":"):
+            add(("mark", token))
         elif token in _BARE:
             add(("literal", token))
         else:
-            raise _Unread  # a letter of a date, a fraction's /, or one Excel may refuse
+            raise _Unread  # one Excel may refuse
+
+    def _add_seconds(self, kind, found):
+        """Seconds, or time beyond a day, with the decimals after them: three at most."""
+        decimals = len(found.group(2) or "")
+        if decimals > 3 or (self.decimals and decimals):
+            raise _Unread
+        self.decimals = max(self.decimals, decimals)
+        self.parts.append((kind, found.group(1).lower() + "." * bool(decimals)))
+
+    def _check_date(self):
+        """A date's part of a format has no digits, and names in English. With [h], [m] or [s] it shows the smaller
+        units of time alone: what else stands beside those does not show as itself (recorded)."""
+        if self.kinds & {"digit", "exponent", "percent", "general", "text"} or not self.languages <= _ENGLISH:
+            raise _Unread
+        beyond = [text for kind, text in self.parts if kind == "elapsed"]
+        if beyond:
+            larger = {"h": {"hour"}, "m": {"hour", "month"}, "s": {"hour", "month", "second"}}[beyond[0][0]]
+            if len(beyond) > 1 or self.kinds & (larger | {"year", "day", "half"}):
+                raise _Unread
+
+    def _tell_minutes(self):
+        """Which m is minutes: the first after an hour, whatever stands between, and the one a second follows with no
+        other part of a date between; the first after a second, unless minutes stood before that. The rest are months."""
+        waiting, last = False, None
+        for i, (kind, text) in enumerate(self.parts):
+            if kind == "month" and len(text) <= 2 and waiting:
+                self.parts[i], waiting = ("minute", text), False
+            elif kind == "hour" or (kind == "elapsed" and text[0] == "h"):
+                waiting = True
+            elif kind == "second":
+                if last is not None and self.parts[last][0] == "month" and len(self.parts[last][1]) <= 2:
+                    self.parts[last] = ("minute", self.parts[last][1])
+                waiting = last is None or self.parts[last][0] != "minute"
+            if self.parts[i][0] in _OF_A_DATE - {"half"}:
+                last = i
+        self.kinds = {kind for kind, _ in self.parts}
+        if "elapsed" in self.kinds and "month" in self.kinds:
+            raise _Unread
 
 
 def _split(code):
@@ -111,9 +176,24 @@ def shown(x, code=None, fills=False):
         section, minus = _choose(sections, x)
         if "fill" in section.kinds and not fills:
             return None
-        return _written(section, abs(x), minus)
+        return _dated(section, x) if section.of_dates else _written(section, abs(x), minus)
     except _Unread:
         return None
+
+
+def shows_a_date(x, code):
+    """Whether a number shows as a date or a time by a format code: the section for it has letters of one."""
+    read = _read(code) if code else None
+    try:
+        return read is not None and bool(read[0]) and _choose(read[0], x)[0].of_dates
+    except _Unread:
+        return False
+
+
+def is_no_date(x, code):
+    """Whether a number shows by a format of dates and is none: below 0, or past the year 9999. TEXT is #VALUE!
+    there, and a cell shows # to its full width."""
+    return shows_a_date(x, code) and not _in_calendar(x)
 
 
 def shown_of_text(text, code=None, fills=False):
@@ -340,3 +420,74 @@ def _scientific(parts, number, whole, point, decimals, mark, places):
     sign = "-" if exponent < 0 else "+" if parts[mark][1] == "+" else ""
     out[mark] = f"E{sign}{abs(exponent):0{len(of_exponent)}d}"
     return out, number == 0
+
+
+# --------------------------------------------------------------------------------------------------------- dates and times
+def _in_calendar(x):
+    return x >= 0 and math.floor(x * 86400 + 0.5) < (LAST_DAY + 1) * 86400
+
+
+def _dated(section, x):
+    """The text of a date or a time. Its time is rounded first, to the second or to the decimals the seconds show, and
+    then cut off: 12:29:59.6 is 12:30 under h:mm, 23:59:59.6 the next day. Which way Excel rounds an exact half turns
+    on the last binary digits of the number, so there is a text only where both ways show the same."""
+    if not _in_calendar(x):
+        raise _Unread
+    number = Decimal(repr(fifteen(x)))
+    unit = 10**section.decimals
+    with localcontext() as ctx:
+        ctx.prec = 60
+        ticks = number * 86400 * unit
+        whole = int(ticks)
+        apart = ticks - whole - Decimal("0.5")
+        unsure = Decimal(1).scaleb(number.adjusted() - 14) * 86400 * unit if number else Decimal(0)
+    ways = [whole, whole + 1] if abs(apart) <= unsure else [whole + (apart > 0)]
+    texts = {_date_written(section, way, unit) for way in ways}
+    if len(texts) > 1:
+        raise _Unread
+    return texts.pop()
+
+
+def _date_written(section, ticks, unit):
+    seconds, fraction = divmod(ticks, unit)
+    serial, second = divmod(seconds, 86400)
+    if serial > LAST_DAY:
+        raise _Unread
+    year, month, day = calendar_day(serial)
+    hour, minute = second // 3600, second // 60 % 60
+    decimals = f".{fraction:0{section.decimals}d}"
+    out = []
+    for kind, text in section.parts:
+        size = len(text.rstrip("."))
+        if kind == "year":
+            out.append(f"{year % 100:02d}" if size <= 2 else str(year))
+        elif kind == "month":
+            out.append(
+                _named(month, size, MONTH_NAMES[month - 1].title()) if size != 5 else MONTH_NAMES[month - 1][0].upper()
+            )
+        elif kind == "day":
+            out.append(_named(day, size, _WEEKDAYS[serial % 7]))
+        elif kind == "hour":
+            out.append(_padded((hour % 12 or 12) if "half" in section.kinds else hour, size))
+        elif kind == "minute":
+            out.append(_padded(minute, size))
+        elif kind == "second":
+            out.append(_padded(second % 60, size) + (decimals if text.endswith(".") else ""))
+        elif kind == "elapsed":
+            total = seconds // {"h": 3600, "m": 60, "s": 1}[text[0]]
+            out.append(f"{total:0{size}d}" + (decimals if text.endswith(".") else ""))
+        elif kind == "half":
+            half = ("AM", "PM")[hour >= 12] if text == "AM/PM" else ("A", "P")[hour >= 12]
+            out.append(half.lower() if text == "a/p" else half)
+        elif kind != "fill":
+            out.append(text)
+    return "".join(out)
+
+
+def _padded(n, size):
+    return f"{n:02d}" if size > 1 else str(n)
+
+
+def _named(n, size, name):
+    """A day or a month: in digits, by the first three letters of its name, or by all of it."""
+    return _padded(n, size) if size <= 2 else name[:3] if size == 3 else name

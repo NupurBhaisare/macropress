@@ -573,6 +573,20 @@ _TIME_TEXT = re.compile(r"^(\d{1,2})(?::(\d{1,2}))?(?::(\d{1,2}))?\s*([AaPp][Mm]
 _TIME_AT_END = re.compile(r"(?:\d{1,2}:\d{1,2}(?::\d{1,2})?\s*(?:[AaPp][Mm])?|\d{1,2}\s*[AaPp][Mm])\s*$")
 
 
+LAST_DAY = 2958465  # the serial number of 31 December 9999
+
+
+def calendar_day(serial):
+    """(year, month, day) of a whole serial number as Excel has it: serial 0 is the 0th of January 1900, 60 the 29th
+    of February, which that year did not have, so the serials before it are a day off VBA's dates."""
+    if serial == 0:
+        return 1900, 1, 0
+    if serial == 60:
+        return 1900, 2, 29
+    d = EPOCH + dt.timedelta(days=serial + (1 if serial < 60 else 0))
+    return d.year, d.month, d.day
+
+
 def two_digit_year(year):
     """The year VBA and Excel read in a year of two digits: 0 to 29 are 2000 to 2029, 30 to 99 are 1930 to 1999."""
     return year + (2000 if year < 30 else 1900) if 0 <= year <= 99 else year

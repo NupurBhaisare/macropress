@@ -1097,14 +1097,48 @@ class ExcelModel(Runner):
         self.assertEqual(self.prints(body), expected)
 
     def test_a_format_that_is_not_read_is_not_guessed(self):
-        # a date, a fraction, a fill that goes by the column's width, and text among the decimals
-        for code in ("m/d/yyyy", "# ?/?", "_(* #,##0.00_)", "0.0 0"):
+        # a date in another language, a fraction, a fill that goes by the column's width, and text among the decimals
+        for code in ("[$-407]mmmm", "# ?/?", "_(* #,##0.00_)", "0.0 0"):
             with self.subTest(code=code), self.assertRaisesRegex(VBANotImplemented, "displayed text of Sheet1!A1"):
                 self.prints(f'Range("A1").NumberFormat = "{code}"\nRange("A1").Value2 = 5\nx = Range("A1").Text')
         text = 'Range("A1").Formula = "=TEXT(5,""{}"")"\nDebug.Print Range("A1").Value'
         self.assertEqual(self.prints(text.format("0.0")), ["5.0"])
         with self.assertRaisesRegex(VBANotImplemented, "a formula whose value could not"):
-            self.prints(text.format("m/d/yyyy"))
+            self.prints(text.format("[$-407]mmmm"))
+
+    def test_dates_and_times_as_excel_shows_them(self):
+        body = (
+            "Dim f\nFor Each f In Array("
+            '"m/d/yyyy", "dddd, mmmm d, yyyy", "yyyy-mm-dd hh:mm", "h:mm AM/PM", "mmm-yy", "[h]:mm")\n'
+            "    Debug.Print Application.WorksheetFunction.Text(45651.5625, f)\nNext f"
+        )
+        expected = ["12/25/2024", "Wednesday, December 25, 2024", "2024-12-25 13:30", "1:30 PM", "Dec-24", "1095637:30"]
+        self.assertEqual(self.prints(body), expected)
+        # before day 0 and after the year 9999 there is no date
+        for number in ("-1", "2958466"):
+            with self.subTest(number):
+                wrong = (
+                    f'Range("A1").Formula = "=TEXT({number},""yyyy-mm-dd"")"\nDebug.Print IsError(Range("A1").Value)'
+                )
+                self.assertEqual(self.prints(wrong), ["True"])
+
+    def test_a_filter_for_a_date_goes_by_its_number(self):
+        rows = 'Range("A1").Value = "K"\nRange("A2").Value2 = 45296\nRange("A3").Value2 = 45316\nRange("A4").Value2 = 45413\n'
+        rows += 'Range("A2:A4").NumberFormat = "yyyy-mm-dd"\n'
+        shown = "Debug.Print Rows(2).Hidden, Rows(3).Hidden, Rows(4).Hidden"
+        for criterion, hidden in (
+            ('">=1/25/2024"', "True False False"),
+            ('"<2024-05-01"', "False False True"),
+            ('"<>1/25/2024"', "False True False"),
+            ('">" & 45316', "True True False"),
+            ('"2024-01-25"', "True False True"),  # after = it is the text the cell shows
+            ('"=1/25/2024"', "True True True"),
+            ('">=25/1/2024"', "True True True"),  # no such month: a text, and no number is after a text
+        ):
+            with self.subTest(criterion):
+                self.assertEqual(self.prints(rows + f'Range("A1:A4").AutoFilter 1, {criterion}\n' + shown), [hidden])
+        with self.assertRaisesRegex(VBANotImplemented, "a filter for the date or time '1/25'"):
+            self.prints(rows + 'Range("A1:A4").AutoFilter 1, ">=1/25"')
 
     def test_remove_duplicates_as_excel_does(self):
         body = (
@@ -1118,7 +1152,12 @@ class ExcelModel(Runner):
         # text without regard to case, a number shown otherwise kept; the rows kept move up as a copy of them would,
         # what was left cleared, and references from elsewhere stay as they were
         self.assertEqual(self.prints(body), ["2 2.00 y True General", "=A5 =B6 0"])
-        dates = 'Range("A2").NumberFormat = "yyyy-mm-dd"\nRange("A3").NumberFormat = "d/m/yy"\n'
+        dates = (  # one date shown in two ways is two values, shown the same way it is one
+            'Range("A1:A4").Value = 45296\nRange("A2").NumberFormat = "yyyy-mm-dd"\nRange("A3").NumberFormat = "d/m/yy"\n'
+            'Range("A4").NumberFormat = "yyyy-mm-dd;@"\nRange("A1:A4").RemoveDuplicates Columns:=1\n'
+            'Debug.Print Range("A3").Value2, IsEmpty(Range("A4").Value)'
+        )
+        self.assertEqual(self.prints(dates), ["45296 True"])
         for body, why in (
             ('v = Array(1)\nRange("A1:A3").RemoveDuplicates Columns:=v', "passed as it is"),
             ('Dim w(0) As Long\nw(0) = 1\nRange("A1:A3").RemoveDuplicates Columns:=(w)', "a list of Variants"),
@@ -1131,7 +1170,6 @@ class ExcelModel(Runner):
             ('Rows(2).Hidden = True\nRange("A1:A3").RemoveDuplicates Columns:=1', "hidden rows"),
             ('ActiveSheet.Protect\nRange("A1:A3").RemoveDuplicates Columns:=1', "protected sheet"),
             ('Range("A1:A3").Value = ChrW(321)\nRange("A1:A3").RemoveDuplicates Columns:=1', "beyond ASCII"),
-            (dates + 'Range("A1:A3").RemoveDuplicates Columns:=1', "two formats not written out yet"),
         ):
             with self.subTest(body), self.assertRaisesRegex(VBANotImplemented, why):
                 self.prints('Range("A1:C3").Value = 45296\n' + body)

@@ -167,6 +167,11 @@ ASSUMPTIONS = {
         "Excel's own short date format is named m/d/yyyy (with a time, m/d/yyyy h:mm), as NumberFormat names it under "
         "US regional settings. Under other settings Excel names it by the machine's short date.",
     ),
+    "DATE-SHOWN-US": (
+        "limitation",
+        "A cell in one of Excel's own date formats is shown, filtered and searched as under US regional settings: "
+        "m/d/yyyy, m/d/yyyy h:mm, d-mmm-yy and d-mmm. Under other settings Excel writes these the machine's way.",
+    ),
     "DATE-TEXT-US": (
         "limitation",
         "A date is turned into text in the US short format (1/31/2024 1:05:00 PM). VBA uses the regional settings "

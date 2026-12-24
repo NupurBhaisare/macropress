@@ -161,11 +161,29 @@
   {
    "why": "Regional settings. The Mac that recorded Excel's answers reads and writes dates day first; MacroPress follows US settings, month first.",
    "tests": {
+    "T_text5": {
+     "1": "[1/5/2024]"
+    },
     "T_cdate1": {
      "1": 45296.0
     },
     "T_cdate12": {
      "2": 45413.0
+    },
+    "T_sd_given1": {
+     "4": "[011000011111]"
+    },
+    "T_sd_given2": {
+     "4": "[011000011111]"
+    },
+    "T_sd_given3": {
+     "4": "[011000011111]"
+    },
+    "T_sd_given4": {
+     "4": "[011000011111]"
+    },
+    "T_sd_given5": {
+     "4": "[011000011111]"
     },
     "T_cstrdate": {
      "1": "[1/5/2024]",
@@ -312,7 +330,7 @@
      "2": 1004.0,
      "4": 1004.0,
      "5": "[Out]",
-     "6": "[Integer:299]"
+     "6": "[Integer:303]"
     }
    }
   },
@@ -407,6 +425,42 @@
      "5": "[1,234,567.89]"
     }
    }
+  },
+  {
+   "why": "A filter over Excel's own d-mmm-yy and d-mmm. The Mac that recorded shows 5-Jan-24 in the cell and filters it as its region writes it, 05-Jan-24; MacroPress filters by the text the cell shows, as under US settings. The same formats made by hand (d-mmm-yy;@) are filtered by what they show there too.",
+   "tests": {
+    "T_sd_list3": {
+     "2": "[110010001111]"
+    },
+    "T_sd_text_of01": {
+     "1": "[100000001111]",
+     "2": "[100000001111]",
+     "3": "[001000001111]",
+     "6": "[100000001111]",
+     "7": "[001000001111]",
+     "10": "[101000001111]",
+     "11": "[101000001111]",
+     "13": "[101101001111]",
+     "14": "[101000001111]"
+    },
+    "T_sd_text_of04": {
+     "1": "[100000101111]",
+     "2": "[100000101111]",
+     "3": "[001000001111]",
+     "6": "[100000101111]",
+     "7": "[001000001111]",
+     "10": "[101000101111]",
+     "11": "[101000101111]",
+     "13": "[101101101111]",
+     "14": "[101000101111]"
+    },
+    "T_sd_region": {
+     "2": "[100000001111]",
+     "3": "[000000001111]",
+     "5": "[100000101111]",
+     "6": "[000000001111]"
+    }
+   }
   }
  ],
  "refused": {
@@ -457,7 +511,6 @@
   "T_ddiff2": "DateDiff interval 'ww'",
   "T_fd_one3": "Find or Replace given datetime datetime.datetime(2024, 1, 5,",
   "T_fd_one4": "what the formula bar shows for FD10!A7, in the number format",
-  "T_fd_one5": "the displayed text of FD10!A7: 45296 in the number format yy",
   "T_fd_one7": "the displayed text of FDN!A1: 12,345.00 may not fit its colu",
   "T_fd_one8": "writing '1/2' to a cell: Excel turns it into a date or a tim",
   "T_fi_irr": "reading FI!K1: a formula whose value could not be calculated",
@@ -497,12 +550,68 @@
   "T_pr_fill": "cutting cells of a protected sheet (unverified)",
   "T_pr_paste_unlocked": "protecting a protected sheet again with other options and an",
   "T_rc_a1": "an A1 reference in a formula written R1C1 style (=A1+1)",
+  "T_sd_elapsed_fill": "AutoFill of a series Excel makes of times",
+  "T_sd_filter_left1": "a filter for the date or time 'Jan-24', which is not known t",
+  "T_sd_filter_left2": "a filter for the date or time '1/25', which is not known to ",
+  "T_sd_filter_left3": "a filter for the date or time 'jan 25 2024', which is not kn",
+  "T_sd_filter_left4": "a filter for the date or time '24-1-5', which is not known t",
+  "T_sd_filter_left5": "a filter for the date or time '1/5/2024 24:00', which is not",
+  "T_sd_filter_left6": "a filter given the Date 1/5/2024 12:00:00 PM, with a time",
+  "T_sd_filter_left7": "a filter given the Date 12:00:01 AM, with a time",
+  "T_sd_filter_left8": "a filter given the Date 1/5/2024 in a list",
+  "T_sd_filter_left9": "a filter given the Date 1/5/2024 in a list",
+  "T_sd_left01": "TEXT with the number format 'e', whose text is not known",
+  "T_sd_left02": "TEXT with the number format '[$-407]mmmm', whose text is not",
+  "T_sd_left03": "TEXT with the number format '[$-F800]dddd, mmmm dd, yyyy', w",
+  "T_sd_left04": "TEXT with the number format 'h:mm:ss.0000', whose text is no",
+  "T_sd_left05": "TEXT with the number format 'ss.0#', whose text is not known",
+  "T_sd_left06": "TEXT with the number format '[$-F400]h:mm:ss AM/PM', whose t",
+  "T_sd_left07": "TEXT with the number format 'm [s]', whose text is not known",
+  "T_sd_left08": "TEXT with the number format '[h]:mm AM/PM', whose text is no",
+  "T_sd_left09": "TEXT with the number format 'd [h]:mm', whose text is not kn",
+  "T_sd_left10": "TEXT with the number format '[h] h', whose text is not known",
+  "T_sd_left11": "TEXT with the number format '[h]:[mm]', whose text is not kn",
+  "T_sd_left12": "TEXT with the number format 'yyyy0', whose text is not known",
+  "T_sd_left13": "TEXT with the number format '0 yyyy', whose text is not know",
+  "T_sd_left14": "TEXT with the number format 'yyyy.0', whose text is not know",
+  "T_sd_left15": "TEXT with the number format 'yyyy%', whose text is not known",
+  "T_sd_left16": "TEXT with the number format 'yyyy General', whose text is no",
+  "T_sd_left17": "TEXT with the number format 'h:mm 0', whose text is not know",
+  "T_sd_left18": "TEXT with the number format 'h.0', whose text is not known",
+  "T_sd_left19": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left20": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left21": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left22": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left23": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left24": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left25": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left26": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left27": "TEXT with the number format 'h:mm:ss', whose text is not kno",
+  "T_sd_left28": "TEXT with the number format 'h:mm', whose text is not known",
+  "T_sd_left29": "TEXT with the number format 's.0', whose text is not known",
+  "T_sd_left30": "TEXT with the number format 's.0', whose text is not known",
+  "T_sd_left31": "TEXT with the number format 's.00', whose text is not known",
+  "T_sd_left32": "TEXT with the number format 's.0', whose text is not known",
+  "T_sd_left33": "TEXT with the number format '[s] m', whose text is not known",
+  "T_sd_left34": "TEXT with the number format '[h]:mm mm', whose text is not k",
+  "T_sd_left35": "TEXT with the number format '[$-407]dd.mm.yyyy', whose text ",
+  "T_sd_left36": "TEXT with the number format '[$-409]ddd [$-407]ddd', whose t",
+  "T_sd_left37": "TEXT with the number format 'yyyy#', whose text is not known",
+  "T_sd_left38": "TEXT with the number format 'yyyy?', whose text is not known",
+  "T_sd_left39": "TEXT with the number format '@yyyy', whose text is not known",
+  "T_sd_narrow1_24": "the displayed text of Shown5!I1: Wednesday, December 25, 202",
+  "T_sd_narrow1_27": "the displayed text of Shown5!J1: Wednesday, December 25, 202",
+  "T_sd_narrow2_8": "the displayed text of Shown5!C2: 12:30 PM may not fit its co",
+  "T_sd_narrow3_10": "the displayed text of Shown5!E3: 2024-12-25 may not fit its ",
+  "T_sd_narrow3_9": "the displayed text of Shown5!D3: 2024-12-25 may not fit its ",
+  "T_sd_no_date1": "the displayed text of Shown!A1: -0.5 in the number format [h",
+  "T_sd_no_date2": "the displayed text of Shown!A1: -1 in the number format yyyy",
+  "T_sd_no_date3": "the displayed text of Shown!A1: 2958466 in the number format",
   "T_sh_colour": "TEXT with the number format '[Color10]0', whose text is not ",
   "T_sh_filter3": "reading '$5.00' as a number: whether VBA takes a currency si",
   "T_shown": "the displayed text of B5!L6: -123.4567 may not fit its colum",
   "T_strnum": "reading '$5' as a number: whether VBA takes a currency sign ",
-  "T_text3": "the displayed text of FX!M2: 46083 in the number format yyyy",
-  "T_text5": "the displayed text of S!AB3: 45296 in the number format m/d/",
+  "T_text3": "the displayed text of FX!M2: 2026-03-02 may not fit its colu",
   "T_text6": "the displayed text of S!AB5: 1.23457E+11 may not fit its col",
   "T_tx_code2": "reading TT!N1: a formula whose value could not be calculated",
   "T_txt01": "the displayed text of B4!F1: 1234.56789 may not fit its colu",

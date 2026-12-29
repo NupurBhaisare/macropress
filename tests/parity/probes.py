@@ -14,6 +14,7 @@ number formats in STYLES below.
 import base64
 import datetime as dt
 import hashlib
+import re
 
 
 def q(s):
@@ -3954,6 +3955,331 @@ TL("li_below", CHOSEN, low=20)
 TL("li_in", INSIDE, low=20)
 TL("li_view", VIEWED, view=True)
 SHEETS += [("ShiftA", [8], []), ("ShiftB", [8], []), ("ShiftN", [8], [])] + [(name, [8], []) for name in OWNED]
+
+# ------------------------------------------------------------------------------- sheets put in, moved and taken out
+HELPERS += '''
+Public Function Near(ByVal first As String, ByVal last As String) As String
+    Dim i As Long, s As String, x As Object
+    For i = ThisWorkbook.Sheets(first).Index - 3 To ThisWorkbook.Sheets(last).Index + 3
+        Set x = ThisWorkbook.Sheets(i)
+        If x.Name Like "Sheet#*" Then
+            s = s & "+"
+        ElseIf x.Name Like "Sh[A-C]" Or x.Name Like "zz*" Then
+            s = s & x.Name
+        Else
+            s = s & "."
+        End If
+        If x Is ActiveSheet Then s = s & "*"
+        If x.Visible <> -1 Then s = s & "(" & CStr(x.Visible) & ")"
+        s = s & " "
+    Next i
+    Near = Trim(s)
+End Function
+
+Public Function Picked() As String
+    Dim x As Object, s As String
+    For Each x In ActiveWindow.SelectedSheets
+        If x.Name Like "Sheet#*" Then
+            s = s & "+ "
+        Else
+            s = s & x.Name & " "
+        End If
+    Next x
+    Picked = Trim(s)
+End Function
+
+Public Sub Tidy()
+    Dim i As Long, was As String
+    Application.DisplayAlerts = False
+    ThisWorkbook.Sheets("Out").Select
+    For i = ThisWorkbook.Sheets.Count To 1 Step -1
+        was = ThisWorkbook.Sheets(i).Name
+        If was Like "Sheet#*" Or was Like "zz*" Then ThisWorkbook.Sheets(i).Delete
+    Next i
+End Sub
+
+Public Function Got(ByVal c As Object, ByVal f As String) As String
+    On Error GoTo bad
+    c.Formula = f
+    Got = c.Formula & " -> " & c.Text
+    Exit Function
+bad:
+    Got = "ERR " & Err.Number
+End Function
+'''
+def TS(module, name, *lines):
+    """A test with sheets of its own to work on, ShA, ShB and ShC, that takes out again what it put in."""
+    T(module, name, "Dim a As Object, b As Object, c As Object, n As Object, m As Object, r As Object, i As Long, k As Long, s As String", "Application.DisplayAlerts = False", 'Set a = Sheets("ShA")', 'Set b = Sheets("ShB")', 'Set c = Sheets("ShC")', "b.Select", *lines, "Tidy")
+NEAR, PICKED = 'S: Near("ShA", "ShC")', "S: Picked()"
+TS("TShAdd", "sa_new", "Set n = Sheets.Add", "S: TypeName(n)", 'S: "<" & n.CodeName & ">"', NEAR, PICKED, "S: ActiveCell.Address & Selection.Address", "S: n.UsedRange.Address", "N: b.Index - n.Index", "N: n.Visible", "S: n Is ActiveSheet", "N: n.Type", "S: TypeName(n.Parent)", 'S: n.Range("A1").NumberFormat & n.Range("A1").Locked & n.ProtectContents', 'S: n.Range("B2").Value & "|"')
+TS("TShAdd", "sa_where", "Set n = Sheets.Add(After:=c)", NEAR, "Set n = Sheets.Add(Before:=a)", NEAR, "Set n = Worksheets.Add(b)", NEAR, "Set n = Worksheets.Add(, b)", NEAR, "Set n = Sheets.Add(After:=Sheets(Sheets.Count))", "N: Sheets.Count - n.Index", "Set n = Sheets.Add(Sheets(1))", "N: n.Index")
+TS("TShAdd", "sa_count", "Set n = Sheets.Add(After:=a, Count:=2)", NEAR, PICKED, "N: n.Index - a.Index", "Tidy", "b.Select", "Set n = Sheets.Add(Before:=b, Count:=3)", NEAR, PICKED, "N: n.Index - a.Index", "Tidy", 'E: Sheets.Add Before:=b, Count:="2"', NEAR, "Tidy", "E: Sheets.Add Before:=b, Count:=1.5", NEAR)
+TS("TShAdd", "sa_args", "E: Sheets.Add Before:=b, After:=a", 'E: Sheets.Add Before:="ShB"', "E: Sheets.Add Before:=1", "E: Sheets.Add Before:=b, Count:=0", "E: Sheets.Add Before:=b, Count:=-1", "E: Sheets.Add Before:=b, Type:=99", "E: Sheets.Add Before:=Nothing", "E: Sheets.Add After:=Nothing", NEAR, "E: Sheets.Add b, , , xlWorksheet", NEAR, "E: Sheets.Add Before:=b, Type:=-4167", NEAR)
+TS("TShAdd", "sa_group", 'Sheets(Array("ShA", "ShB")).Select', "Set n = Sheets.Add", NEAR, PICKED, "N: a.Index - n.Index", "Tidy", 'Sheets(Array("ShA", "ShB")).Select', "Set n = Sheets.Add(After:=c)", NEAR, PICKED, "N: n.Index - c.Index", "Tidy", 'Sheets(Array("ShA", "ShB")).Select', "Set n = Sheets.Add(Count:=1)", NEAR, PICKED, "Tidy", 'Sheets(Array("ShB", "ShC")).Select', "c.Activate", "Set n = Sheets.Add", NEAR)
+TS("TShAdd", "sa_hidden", "b.Visible = False", "Set n = Sheets.Add(After:=b)", NEAR, "a.Select", "Set n = Sheets.Add(Before:=b)", NEAR, "b.Visible = True", "b.Select", 'b.Range("C4").Select', "Set n = Sheets.Add", 'n.Range("B2").Select', "b.Select", "S: ActiveCell.Address", "n.Select", "S: ActiveCell.Address", "n.Visible = False", NEAR)
+TS("TShAdd", "sa_name", "Set n = Sheets.Add", 'n.Name = "zzOne"', "S: ActiveSheet.Name", "Set m = Sheets.Add", 'E: m.Name = "ZZONE"', 'm.Name = "zzTwo"', 'E: m.Name = "zzTwo"', 'S: Sheets("zztwo").Name', 'n.Range("A1").Value = 5', 'm.Range("A1").Formula = "=zzOne!A1*2"', 'N: m.Range("A1").Value', 'Range("B2").Value = 7', 'S: m.Range("B2").Value', "S: Worksheets.Count - Sheets.Count", 'n.Name = "zz new"', 'S: m.Range("A1").Formula & Sheets("zz new").Range("A1").Value')
+TS("TShAdd", "sa_locked", "ThisWorkbook.Protect Structure:=True", "E: Set n = Sheets.Add", "E: c.Delete", "E: c.Move Before:=a", NEAR, "ThisWorkbook.Unprotect", "E: Set n = Sheets.Add", "S: n Is ActiveSheet", NEAR)
+TS("TShAdd", "sa_copying", 'a.Range("A1").Value = 1', 'a.Range("A1").Copy', "N: Application.CutCopyMode", "Set m = Sheets.Add", "N: Application.CutCopyMode", 'm.Name = "zzM"', "E: ActiveSheet.Paste", 'S: m.Range("A1").Value', "N: Application.CutCopyMode", "c.Move Before:=b", "N: Application.CutCopyMode", 'a.Range("A1").Copy', "m.Delete", "N: Application.CutCopyMode", "c.Move After:=b", 'a.Range("A1").ClearContents')
+TS("TShMove", "sm_move", "c.Move Before:=a", NEAR, PICKED, "c.Move After:=b", NEAR, "a.Move After:=c", NEAR, "a.Move b", NEAR, "E: a.Move Before:=a", "E: a.Move After:=a", "E: a.Move Before:=b, After:=c", 'E: a.Move Before:="ShB"', "E: a.Move Before:=2", NEAR, "S: ActiveSheet.Name")
+TS("TShMove", "sm_ends", "b.Move Before:=Sheets(1)", "N: b.Index", "b.Move After:=Sheets(Sheets.Count)", "N: Sheets.Count - b.Index", "b.Move After:=a", NEAR, "b.Visible = False", "E: b.Move Before:=a", 'S: Near("ShA", "ShC")', "b.Visible = True", "E: b.Move After:=a", NEAR, 'E: Sheets("ShC").Move After:=Sheets("nope")')
+TS("TShMove", "sm_several", 'E: Sheets(Array("ShA", "ShC")).Move After:=b', NEAR, PICKED, 'E: Sheets(Array("ShA", "ShC")).Move Before:=b', NEAR, PICKED, 'E: Sheets(Array("ShC", "ShA")).Move After:=b', NEAR, PICKED, "a.Move Before:=b", "c.Move After:=b", NEAR)
+TS("TShMove", "sm_read", 'a.Range("A1").Value = 3', 'b.Range("A1").Formula = "=ShA!A1*2"', 'ThisWorkbook.Names.Add "ShB!qnOwn", "=ShA!$A$1"', "b.Move After:=c", 'S: b.Range("A1").Value & b.Range("A1").Formula', 'b.Range("A2").Formula = "=qnOwn+1"', 'S: b.Range("A2").Text', 'S: b.Names("qnOwn").RefersTo', "b.Move Before:=c", 'S: b.Range("A2").Text', 'b.Names("qnOwn").Delete', 'a.Range("A1").ClearContents', 'b.Range("A1:A2").ClearContents')
+TS("TShDel", "sd_delete", "Set n = Sheets.Add", 'n.Name = "zzA"', "Set m = Sheets.Add(After:=c)", 'm.Name = "zzB"', 'n.Range("A1").Value = 5', "b.Select", "S: n.Delete", NEAR, "S: m.Delete", NEAR, "E: s = n.Name", 'E: s = n.Range("A1").Value', "S: TypeName(n)", "S: n Is Nothing", "E: n.Delete", "E: n.Select", 'E: Set r = Sheets("zzA")')
+TS("TShDel", "sd_next", "Set n = Sheets.Add(After:=a)", "n.Delete", NEAR, "Set n = Sheets.Add(Before:=a)", "n.Delete", NEAR, "Set n = Sheets.Add(After:=b)", "c.Visible = False", "n.Delete", NEAR, "c.Visible = True", "c.Select", "Set n = Sheets.Add(After:=Sheets(Sheets.Count))", "n.Delete", "N: Sheets.Count - ActiveSheet.Index")
+TS("TShDel", "sd_ranges", "Set n = Sheets.Add(After:=a)", 'Set r = n.Range("B2:C3")', 'Set m = n.Range("D4")', "n.Delete", "E: s = r.Address", "E: s = r.Cells(1).Value", "E: r.Value = 1", "S: TypeName(r)", "S: r Is Nothing", "E: s = r.Row", "E: s = r.Worksheet.Name", "E: r.Clear", "E: s = m.Count")
+TS("TShDel", "sd_several", "Set n = Sheets.Add", 'n.Name = "zzA"', "Set m = Sheets.Add", 'm.Name = "zzB"', 'E: Sheets(Array("zzA", "zzB")).Delete', NEAR, "Set n = Sheets.Add", 'n.Name = "zzA"', "Set m = Sheets.Add", 'm.Name = "zzB"', 'Sheets(Array("zzA", "zzB")).Select', "S: TypeName(ActiveWindow.SelectedSheets)", "E: ActiveWindow.SelectedSheets.Delete", NEAR, "Set n = Sheets.Add", "n.Protect", "E: n.Delete", NEAR, "Set n = Sheets.Add", "n.Visible = xlSheetVeryHidden", "E: n.Delete", "n.Visible = True", "n.Delete", "Set n = Sheets.Add", "n.Visible = False", "E: n.Delete", NEAR)
+AWAY = ["Set n = Sheets.Add(After:=a)", 'n.Name = "zz A"', 'n.Range("A1").Value = 5', 'n.Range("A2").Value = 6', "b.Cells.Clear"]
+def LOST(*cells): return "S: " + ' & " | " & '.join(f'b.Range("{x}").Formula & " " & b.Range("{x}").Text' for x in cells)
+def INB(cell, f): return f'b.Range("{cell}").Formula = {q(f)}'
+TS("TShLost", "sl_formulas", *AWAY, *[INB(f"A{i}", f) for i, f in enumerate(("='zz A'!A1", "=SUM('zz A'!A1:A2)", "='zz A'!A1+B1", "=SUM('zz A'!A:A)", "=SUM('zz A'!$1:$2)", "=IFERROR('zz A'!$A$1,7)", "=ISERROR('zz A'!A1)", "=ROW('zz A'!A3)", "=COUNTIF('zz A'!A1:A2,5)", "=INDIRECT(\"'zz A'!A1\")", "=A1", "=IF(TRUE,1,'zz A'!A1)"), 1)],
+  LOST("A1", "A6"), "n.Delete", *[LOST(f"A{i}") for i in range(1, 13)], 'S: b.Range("A1").FormulaR1C1', "b.Cells.Clear")
+TS("TShLost", "sl_again", *AWAY, INB("A1", "='zz A'!A1"), INB("A10", "=INDIRECT(\"'zz A'!A1\")"), "n.Delete", "Set n = Sheets.Add", 'n.Name = "zz A"', 'n.Range("A1").Value = 9', LOST("A1"), LOST("A10"), 'E: b.Range("A3").Formula = "=#REF!A1"', LOST("A3"), 'E: b.Range("A4").Formula = "=SUM(#REF!A1:B2)"', LOST("A4"), 'E: b.Range("A5").Formula = "=#REF!$A$1+1"', LOST("A5"),
+  'b.Range("A1").Copy b.Range("B2")', LOST("B2"), "b.Rows(1).Insert", LOST("A2", "B3"), "b.Cells.Clear")
+TS("TShLost", "sl_names", *AWAY, 'ThisWorkbook.Names.Add Name:="qnA", RefersTo:="=\'zz A\'!$A$1"', 'ThisWorkbook.Names.Add Name:="qnF", RefersTo:="=SUM(\'zz A\'!$A$1:$A$2)*2"', "n.Names.Add Name:=\"qnL\", RefersTo:=\"='zz A'!$A$2\"", INB("A1", "=qnA"), INB("A2", "=qnF"), 'S: n.Range("qnL").Address(External:=False)', LOST("A1", "A2"), "n.Delete", LOST("A1", "A2"), 'S: ThisWorkbook.Names("qnA").RefersTo', 'S: ThisWorkbook.Names("qnF").RefersTo',
+  'E: Set r = ThisWorkbook.Names("qnA").RefersToRange', 'E: Set r = b.Range("qnA")', 'ThisWorkbook.Names("qnA").Delete', 'ThisWorkbook.Names("qnF").Delete', LOST("A1", "A2"), "b.Cells.Clear")
+TS("TShLost", "sl_manual", *AWAY, 'n.Range("B1").Formula = "=ShB!A1*2"', 'b.Range("A1").Value = 4', INB("A2", "='zz A'!B1"), "Application.Calculation = xlCalculationManual", LOST("A2"), "n.Delete", LOST("A2"), "Application.Calculation = xlCalculationAutomatic", LOST("A2"), 'S: IsError(b.Range("A2").Value)', 'S: CStr(b.Range("A2").Value)', "b.Cells.Clear")
+
+# ------------------------------------------------------------------------------------------------- names a macro makes
+def TN(name, *lines, module="TNames"):
+    """A test of names that all begin with qn, and that it deletes in the end."""
+    made = sorted({m for x in lines for m in re.findall(r"\bqn\w+", x)}, key=str.lower)
+    T(module, "na_" + name, "Dim a As Object, b As Object, n As Object, nms As Object, r As Object, s As String", 'Set a = Sheets("ShA")', 'Set b = Sheets("ShB")', "Set nms = ThisWorkbook.Names", "a.Cells.Clear", "b.Cells.Clear", 'a.Range("A1").Value = 5', 'a.Range("A2").Value = 6', 'b.Range("A1").Value = 50', "a.Select", *lines,
+      *[f'nms("{x}").Delete' for x in made], *[f'nms("ShA!{x}").Delete' for x in made], "a.Cells.Clear", "b.Cells.Clear", 'Sheets("Out").Select')
+def REF(*names): return "S: " + ' & " " & '.join(f'nms("{x}").RefersTo' for x in names)
+def ATEXT(*cells): return "S: " + ' & " | " & '.join(f'a.Range("{x}").Formula & " " & a.Range("{x}").Text' for x in cells)
+TN("add", 'Set n = nms.Add(Name:="qnOne", RefersTo:="=ShA!$A$1")', "S: TypeName(n)", "S: n.Name", "S: n.RefersTo", "S: n.Value", "S: n.RefersToRange.Address(External:=False)", "S: n.Visible", "S: n.RefersToR1C1", "S: n", "S: n.NameLocal", 'S: "<" & n.Comment & ">"', "S: TypeName(nms)", 'S: nms("QNONE").Name', 'S: a.Range("qnOne").Value & Range("qnOne").Address')
+TN("given", 'nms.Add "qn1x", "ShA!$A$1"', 'nms.Add "qn2x", 5', 'nms.Add "qn3x", "=5"', 'nms.Add "qn4x", a.Range("A1:B2")', 'nms.Add "qn5x", "text"', 'nms.Add "qn6x", True', 'nms.Add "qn7x", 1.5', REF("qn1x", "qn2x", "qn3x", "qn4x", "qn5x", "qn6x", "qn7x"), 'E: nms.Add "qn8x"', 'E: nms.Add Name:="qn9x", RefersToR1C1:="=ShA!R1C1:R2C2"', REF("qn9x"), 'E: nms.Add "qn1y", ""', 'E: nms.Add "qn2y", Array(1, 2, 3)', REF("qn2y"), 'E: nms.Add "qn3y", "=SUM("', 'E: nms.Add "qn5y", #1/2/2024#', REF("qn5y"), 'E: nms.Add "qn6y", "a""b"', REF("qn6y"))
+TN("refused", *[f'E: nms.Add "{x}", 1' for x in ("A1", "R1C1", "R", "c", "1ab", "a b", "a-b", "", "TRUE", "RC", "r2c", ".ab", "ab$", "ab!", "XFD1")])
+TN("taken", *[x for k in ("qn_1", "qnA.b", "qnQ?", "qnXFE1", "qn\\b") for x in (f'E: nms.Add "{k}", 1', f'S: nms("{k}").Name')], 'E: nms.Add "XFE1", 1', 'nms("XFE1").Delete', 'E: nms.Add "ABC1048577", 1', 'nms("ABC1048577").Delete', 'E: nms.Add "_x1y", 1', 'nms("_x1y").Delete')
+TN("twice", 'nms.Add "qnDup", "=ShA!$A$1"', 'nms.Add "QNDUP", "=ShA!$A$2"', REF("qnDup"), 'a.Range("C1").Formula = "=qndup"', ATEXT("C1"), 'nms.Add "qnDup", "=ShA!$A$1"', 'S: a.Range("C1").Text', 'nms("qnDup").Delete', ATEXT("C1"), 'nms.Add "qnDup", "=ShA!$A$2"', ATEXT("C1"), 'E: nms("qnNope").Delete', 'E: s = nms("qnNope").Name', "E: s = nms(99999).Name", 'E: Set n = nms.Item("qnDup")')
+TN("local", 'nms.Add "ShA!qnLa", "=ShA!$A$1"', 'a.Names.Add "qnLb", "=ShA!$A$2"', 'nms.Add "qnLg", "=ShB!$A$1"', 'S: a.Range("qnLa").Address(External:=False) & a.Range("qnLa").Value', 'a.Range("C1").Formula = "=qnLa"', 'b.Range("C1").Formula = "=qnLa"', ATEXT("C1"), 'S: b.Range("C1").Formula & " " & b.Range("C1").Text', 'S: nms("ShA!qnLa").RefersTo', 'S: a.Names("qnLa").Name & a.Names("qnLa").RefersTo', 'E: Set n = a.Names("qnLb")', 'E: Set n = b.Names("qnLb")', 'E: Set n = a.Names("qnLg")', 'S: a.Names("qnLb").Parent.Name', 'E: a.Names.Add "ShB!qnLz", 1')
+TN("both", 'nms.Add "qnBo", "=ShB!$A$1"', 'a.Range("C1").Formula = "=qnBo"', 'b.Range("C1").Formula = "=qnBo"', ATEXT("C1"), 'a.Names.Add "qnBo", "=ShA!$A$2"', ATEXT("C1"), 'S: b.Range("C1").Text', 'S: a.Range("qnBo").Address(External:=False) & a.Range("qnBo").Value', 'S: b.Range("qnBo").Value', 'nms("ShA!qnBo").Delete', ATEXT("C1"))
+TN("range", 'a.Range("A1:B2").Name = "qnRa"', REF("qnRa"), 'S: TypeName(a.Range("A1:B2").Name)', 'S: a.Range("A1:B2").Name.Name', 'S: a.Range("A1:B2").Name', 'E: s = a.Range("A1").Name.Name', 'E: s = a.Range("A1").Name', 'a.Range("A1").Name = "ShA!qnRb"', REF("ShA!qnRb"), 'S: a.Range("A1").Name.Name', 'S: a.Range("qnRa").Address', 'a.Range("A2").Name = "qnRz"', 'a.Range("A2").Name = "qnRc"', 'S: a.Range("A2").Name.Name', "Set r = Selection", 'a.Range("B2:B3").Select', 'Selection.Name = "qnRs"', REF("qnRs"))
+TN("change", 'nms.Add "qnOa", "=ShA!$A$1"', 'Set n = nms("qnOa")', 'a.Range("C1").Formula = "=qnOa+1"', 'n.RefersTo = "=ShA!$A$2"', 'S: a.Range("C1").Text & n.RefersTo', 'n.Name = "qnOb"', ATEXT("C1"), "n.Visible = False", "S: n.Visible", 'n.RefersTo = a.Range("A1:A2")', "S: n.RefersTo", 'n.RefersToR1C1 = "=ShA!R2C1"', "S: n.RefersTo", 'n.Value = "=7"', "S: n.RefersTo & a.Range(\"C1\").Text", "n.RefersTo = 7", "S: n.RefersTo", 'n.Comment = "note"', "S: n.Comment", 'E: n.RefersTo = "=SUM("')
+TN("on_sheet", 'a.Names.Add "qnSh", "=ShA!$A$2"', 'b.Range("C2").Formula = "=ShA!qnSh"', 'S: b.Range("C2").Formula & " " & b.Range("C2").Text')
+TN("number", 'Set n = nms.Add("qnNu", "=ShA!$A$1")', 'n.RefersTo = "7"', "S: n.RefersTo")
+TN("written", 'nms.Add "qnWa", "=$A$1"', REF("qnWa"), 'nms.Add "qnWb", "=SUM($A$1:$A$2)"', REF("qnWb"), 'nms.Add "qnWc", "=qnLater+1"', REF("qnWc"), 'nms.Add "qnWd", "=sum( sha!$a$1 , 2 )"', REF("qnWd"), 'a.Range("D1").Formula = "=qnWb"', 'S: a.Range("D1").Text', 'E: Set r = nms("qnWb").RefersToRange', 'nms.Add "qnWe", "=qnwa*2"', REF("qnWe"), 'a.Range("D2").Formula = "=qnwe"', ATEXT("D2"), 'nms("qnWa").Name = "qnWn"', REF("qnWe"), 'S: a.Range("D2").Text')
+TN("late", 'a.Range("C1").Formula = "=IFERROR(qnLt,-1)"', 'S: a.Range("C1").Text', 'a.Range("C2").Formula = "=INDIRECT(""qnLt"")"', 'S: a.Range("C2").Text', 'b.Range("A1").Name = "qnLt"', 'S: a.Range("C1").Text', 'S: a.Range("C2").Text', 'b.Range("A1").Value = 51', 'S: a.Range("C1").Text & a.Range("C2").Text', 'nms("qnLt").Delete', ATEXT("C1"), 'S: a.Range("C2").Text')
+TN("follow", 'nms.Add "qnHd", "=ShA!$A$2", False', 'S: nms("qnHd").Visible', 'nms.Add Name:="qnHd", RefersTo:="=ShA!$A$2"', 'S: nms("qnHd").Visible', 'Range("qnHd").Value = 77', 'S: a.Range("A2").Value', "S: [qnHd].Address", 'S: Evaluate("qnHd").Value', 'S: Application.Range("qnHd").Address', "a.Rows(1).Insert", REF("qnHd"), "a.Rows(3).Delete", REF("qnHd"), 'E: a.Range("qnHd").Value = 1')
+TN("gone", 'Set n = nms.Add("qnGo", "=ShA!$A$1")', "n.Delete", "E: s = n.Name", "E: s = n.RefersTo", "E: n.Delete", "S: TypeName(n)", "S: n Is Nothing", 'Set n = nms.Add("qnOf", "=OFFSET(ShA!$A$1,1,0)")', "S: n.RefersToRange.Address", 'S: a.Range("qnOf").Value')
+SHEETS += [(name, [8] * 5, []) for name in ("ShA", "ShB", "ShC")]
+
+# ------------------------------------------------------------------------- tables that grow, and rows put in and taken out
+TABLES = []
+def TB(module, name, *lines, rows=3, totals=False, calc=True, at=0, below=()):
+    """A test on a sheet w of its own (WS in its lines) with one table L (TB) from A1, or `at` rows lower: Item, Qty and
+    Twice, which is calculated or not, so many rows, a total row or none, and these rows of cells below it."""
+    TABLES.append(name)
+    sheet, table = f"tt{len(TABLES)}s", f"Tb{len(TABLES)}t"
+    twice = f"{table}[[#This Row],[Qty]]*2"
+    body = [[None] * 5 for _ in range(at)] + [["Item", "Qty", "Twice"]]
+    body += [[f"i{k}", k * 10, {"f": twice, "v": k * 20} if calc else k] for k in range(1, rows + 1)] or [[None]]
+    if totals:
+        body.append(["Total", {"f": f"SUBTOTAL(109,{table}[Qty])", "v": 5 * rows * (rows + 1)}])
+    columns = ["Item", "Qty", ("Twice", twice) if calc else "Twice"]
+    area = f"A{at + 1}:C{at + 1 + max(rows, 1) + totals}"
+    SHEETS.append((sheet, [10] * 5, body + [list(x) for x in below], {"tables": [(table, area, columns, ("Total", "=sum", None) if totals else ())]}))
+    T(module, "tb_" + name, "Dim w As Object, L As Object, r As Object, x As Object, i As Long, s As String", f'Set w = Worksheets("{sheet}")', "Set L = w.ListObjects(1)", *[x.replace("TB", table).replace("tb[", table.lower() + "[").replace("WS", sheet) for x in lines],
+      *[f'ThisWorkbook.Names("{m}").Delete' for x in lines for m in re.findall(r'Names\.Add "(\w+)"', x.replace("WS", sheet))])
+SIZE = "S: L.Range.Address"
+def VALS(area): return f'S: Marks(w.Range("{area}"))'
+def FORMS(area): return f'S: Frms(w.Range("{area}"))'
+def PUT(area, v): return f'w.Range("{area}").Value = {v}'
+def PUTF(area, f): return f'w.Range("{area}").Formula = "{f}"'
+# TTbObj
+TB("TTbObj", "p1_43", 'N: w.ListObjects.Count', 'S: L.Name', SIZE, 'S: L.DataBodyRange.Address', 'S: L.HeaderRowRange.Address', 'N: L.ListRows.Count', 'N: L.ListColumns.Count', 'S: L.ListColumns(2).Name', 'N: L.ListColumns("qty").Index', 'S: L.ListColumns("Qty").DataBodyRange.Address', 'S: L.ListColumns(2).Range.Address', 'S: L.TotalsRowRange Is Nothing', 'S: L.ShowTotals', 'S: L.ListRows(2).Range.Address', 'N: L.ListRows(2).Index')
+TB("TTbObj", "p2_43", 'S: L', 'S: L.DisplayName', 'S: L.Parent.Name', 'S: TypeName(L)', 'S: TypeName(L.ListRows)', 'S: TypeName(L.ListRows(1))', 'S: TypeName(L.ListColumns)', 'S: w.Range("B2").ListObject.Name', 'S: w.Range("E2").ListObject Is Nothing', 'S: L.ShowHeaders', 'S: L.ShowAutoFilter', 'E: Set r = L.ListRows(0)', 'E: Set r = L.ListRows(4)', 'E: Set r = L.ListColumns("no")', 'E: Set r = w.ListObjects("no")')
+TB("TTbObj", "e1_43", 'S: L.DataBodyRange Is Nothing', 'N: L.ListRows.Count', SIZE, 'Set r = L.ListRows.Add', 'S: r.Range.Address', SIZE, 'Set r = L.ListRows.Add', 'S: r.Range.Address', SIZE, FORMS("A1:C4"), calc=False, rows=0)
+TB("TTbObj", "w1_54", 'Dim lr As Object, l2 As Object', 'Set lr = L.ListRows.Add', 'Set l2 = L.ListRows(1)', 'S: lr.Index & lr.Range.Address & l2.Index & l2.Range.Address', 'L.ListRows.Add 1', 'S: lr.Index & lr.Range.Address & l2.Index & l2.Range.Address', 'L.ListRows(1).Delete', 'S: lr.Index & lr.Range.Address & l2.Index & l2.Range.Address', 'l2.Delete', 'E: x = lr.Index', 'E: x = l2.Index', 'E: x = l2.Range.Address', 'S: L.ListRows.Count')
+TB("TTbObj", "w4_54", 'L.ListRows.Add.Range.Value = Array("n1", 7, 9)', SIZE, FORMS("A5:C5"), 'L.ListRows.Add.Range.Resize(1, 2).Value = Array("n2", 8)', FORMS("A6:C6"), 'L.ListRows.Add.Range.Resize(1, 2).Value = Array("n3", 8)', FORMS("A5:C7"))
+TB("TTbObj", "w5_54", 'L.DataBodyRange.Rows(1).Delete', SIZE, 'L.DataBodyRange.Cells(1, 1).Delete', SIZE, FORMS("A1:C4"), below=[['under', 5]])
+TB("TTbObj", "w6_54", 'E: w.Range("A2:C2").Delete', SIZE, 'E: w.Range("A2:C2").Delete xlUp', SIZE, 'E: w.Range("A2:C2").Insert xlDown', SIZE, FORMS("A1:C4"), 'E: w.Range("A2:B2").Delete xlUp', SIZE, FORMS("A1:C4"), 'E: L.ListRows(1).Range.EntireRow.Delete', SIZE, 'E: w.Range("A2").EntireRow.Insert', SIZE, FORMS("A1:C5"), rows=5)
+# TTbRows
+TB("TTbRows", "a1_43", 'Set r = L.ListRows.Add', 'S: r.Range.Address', 'N: r.Index', SIZE, 'N: L.ListRows.Count', VALS("A1:E7"), FORMS("A5:C5"), 'r.Range.Cells(1, 2).Value = 7', 'N: w.Range("C5").Value', 'r.Range(1).Value = "new"', VALS("A5:E6"), 'S: ActiveSheet.Name', below=[[None, None, None, None, None], ['b1', 'b2', 'b3', 'b4', 'b5']])
+TB("TTbRows", "a2_43", 'Set r = L.ListRows.Add(1)', 'S: r.Range.Address', SIZE, VALS("A1:E7"), FORMS("A2:C3"), 'Set r = L.ListRows.Add(Position:=3)', 'S: r.Range.Address', VALS("A1:E8"), 'Set r = L.ListRows.Add(6)', 'S: r.Range.Address', SIZE, 'E: Set r = L.ListRows.Add(8)', 'E: Set r = L.ListRows.Add(0)', 'E: Set r = L.ListRows.Add(-1)', 'E: Set r = L.ListRows.Add("2")', SIZE)
+TB("TTbRows", "a3_43", 'Set r = L.ListRows.Add(AlwaysInsert:=True)', VALS("A1:E8"), SIZE, 'Set r = L.ListRows.Add(, False)', VALS("A1:E9"), SIZE, 'Set r = L.ListRows.Add(, True)', VALS("A1:E10"), SIZE, below=[['b1', 'b2', 'b3', 'b4', 'b5'], [None, None, None, None, None], ['c1', 'c2', 'c3', 'c4', 'c5']])
+TB("TTbRows", "d1_43", 'L.ListRows(1).Delete', SIZE, VALS("A1:E6"), 'L.ListRows(2).Range.Delete', SIZE, VALS("A1:E6"), 'L.ListRows(1).Delete', SIZE, VALS("A1:E6"), 'N: L.ListRows.Count', 'S: L.DataBodyRange Is Nothing', 'E: L.ListRows(1).Delete', 'S: L.ListColumns(1).DataBodyRange Is Nothing', 'Set r = L.ListRows.Add', 'S: r.Range.Address', VALS("A1:E6"), below=[['b1', 'b2', 'b3', 'b4', 'b5']])
+TB("TTbRows", "d2_43", 'L.DataBodyRange.Delete', SIZE, 'S: L.DataBodyRange Is Nothing', VALS("A1:E6"), 'N: L.ListRows.Count', 'Set r = L.ListRows.Add', 'S: r.Range.Address', SIZE, FORMS("A2:C3"), 'Set r = L.ListRows.Add', 'S: r.Range.Address', SIZE, FORMS("A2:C3"))
+TB("TTbRows", "d3_43", 'L.DataBodyRange.ClearContents', SIZE, 'S: L.DataBodyRange Is Nothing', VALS("A1:E5"), 'N: L.ListRows.Count', 'Set r = L.ListRows.Add', 'S: r.Range.Address', SIZE, FORMS("A4:C5"), 'L.DataBodyRange.Rows(1).Delete', SIZE, 'w.Range("A2").EntireRow.Delete', SIZE, VALS("A1:E5"))
+TB("TTbRows", "f1_43", 'w.Range("A4").NumberFormat = "0.0"', 'w.Range("B2").NumberFormat = "0.00"', 'w.Range("A5").NumberFormat = "0%"', 'Set r = L.ListRows.Add', 'S: Fmts(w.Range("A4:C5"))', 'Set r = L.ListRows.Add(1)', 'S: Fmts(w.Range("A2:C3"))', 'Set r = L.ListRows.Add(3)', 'S: Fmts(w.Range("A3:C5"))', 'N: r.Range.Count', 'S: r.Range.Cells(1, 1).Address', 'S: r.Parent.Name', 'S: L.ListRows(L.ListRows.Count).Range.Address')
+TB("TTbRows", "a5_44", 'S: L.TotalsRowRange.Address', 'S: L.DataBodyRange.Address', 'S: L.ShowTotals', 'Set r = L.ListRows.Add', 'S: r.Range.Address', SIZE, VALS("A1:E8"), FORMS("A5:C6"), 'Set r = L.ListRows.Add(1)', SIZE, VALS("A1:E8"), 'S: L.TotalsRowRange.Address', PUT("A8", '1'), SIZE, 'N: L.ListRows.Count', PUT("D1", '"x"'), SIZE, 'S: L.HeaderRowRange.Address', totals=True, below=[['b1', 'b2', 'b3', 'b4', 'b5']])
+TB("TTbRows", "t1_45", PUT("A5", '1'), SIZE, FORMS("A5:C5"), PUT("A7", '1'), SIZE, PUT("D2", '1'), SIZE, FORMS("A1:D5"), 'L.ListRows(1).Delete', SIZE, FORMS("A1:D5"), 'L.TotalsRowRange.Cells(1, 1).Value = "Sum"', FORMS("A4:C4"), 'L.ListColumns(2).DataBodyRange.Value = 1', VALS("A1:D5"), totals=True)
+TB("TTbRows", "t2_45", 'w.Range("A1").NumberFormat = "0.0"', 'w.Range("B2").NumberFormat = "0.00"', 'w.Range("A2").Locked = False', 'Set r = L.ListRows.Add(1)', 'S: Fmts(w.Range("A1:C3"))', 'S: w.Range("A2").Locked & w.Range("A3").Locked', 'L.ListRows.Add', 'S: w.Range("A6").Locked & w.Range("A5").Locked', 'w.Range("A6").Locked = False', 'w.Range("A6").NumberFormat = "0%"', 'L.ListRows.Add', 'S: w.Range("A7").Locked & Fmts(w.Range("A7:C7"))', PUT("A8", '1'), 'S: w.Range("A8").Locked & Fmts(w.Range("A8:C8"))')
+TB("TTbRows", "d5_47", PUT("A5", '1'), 'w.Range("A5").ClearContents', SIZE, PUT("A5", '1'), SIZE, 'w.Range("A5:C5").Clear', SIZE, 'w.Range("A5:C5").Delete xlUp', SIZE, 'w.Range("A4:C4").ClearContents', SIZE, PUT("A5", '2'), SIZE)
+# TTbGrow
+TB("TTbGrow", "g1_43", PUT("A5", '"new"'), SIZE, FORMS("A5:C5"), PUT("B6", '5'), SIZE, VALS("A1:E7"), PUT("A8", '1'), SIZE, PUT("D1", '"Fourth"'), SIZE, 'S: L.ListColumns.Count', PUT("E9", '1'), SIZE, 'S: Application.AutoCorrect.AutoExpandListRange')
+TB("TTbGrow", "g2_43", PUT("A5:C6", '3'), SIZE, FORMS("A5:C6"), PUT("A7:B7", 'Array(1, 2)'), SIZE, FORMS("A7:C7"), PUTF("A8", '=1+1'), SIZE, 'w.Range("A2:C2").Copy w.Range("A9")', SIZE, FORMS("A9:C9"), 'w.Cells(10, 1) = "z"', SIZE, PUT("A11:E11", '1'), SIZE)
+TB("TTbGrow", "x1_44", PUT("A5", '1'), SIZE, below=[[None, 'in']])
+TB("TTbGrow", "x2_44", PUT("B5", '1'), SIZE, VALS("A5:C5"), PUT("A6", '""'), SIZE, PUT("A6", 'Empty'), SIZE, PUT("A6", 'CVErr(2042)'), SIZE, PUT("A7", 'True'), SIZE, PUT("A8", '"\'"'), SIZE, PUT("A8", '"  "'), SIZE, 'w.Range("A9").Value2 = 4', SIZE, 'w.Range("A10") = 4', SIZE)
+TB("TTbGrow", "x3_44", PUT("A5", '1'), SIZE, below=[['was']])
+TB("TTbGrow", "x4_44", PUT("A4:A5", '1'), SIZE, PUT("A5:A6", '1'), SIZE, VALS("A1:C7"), PUT("A5:C7", '2'), SIZE)
+TB("TTbGrow", "x5_44", PUT("A5:D5", '1'), SIZE, PUT("C5:D5", '1'), SIZE, PUT("D5", '1'), SIZE, PUT("A5", '1'), SIZE, VALS("A1:E6"))
+TB("TTbGrow", "x6_44", PUT("D2", '7'), SIZE, VALS("A1:E4"), PUT("E1:F1", '"hh"'), SIZE, VALS("A1:G4"), PUT("F2:F3", '5'), SIZE, VALS("A1:H4"), PUT("G3:G5", '5'), SIZE, PUT("H2:I3", '1'), SIZE, VALS("A1:J4"))
+TB("TTbGrow", "x7_44", PUT("D5", '1'), SIZE, PUT("E2", '1'), SIZE, PUT("D2:D4", '3'), SIZE, VALS("A1:E5"), PUT("D1", '"nn"'), VALS("A1:E5"))
+TB("TTbGrow", "x8_44", PUTF("A5", '=B4'), SIZE, FORMS("A2:C6"), 'w.Range("D3").FormulaR1C1 = "=RC[-1]"', SIZE, FORMS("A1:D6"), PUTF("A6:C6", '=1'), SIZE, FORMS("A5:D6"))
+TB("TTbGrow", "y1_44", 'w.Range("A5").NumberFormat = "0%"', 'w.Range("A4").NumberFormat = "0.0"', 'w.Range("B3").NumberFormat = "0.00"', PUT("A5", '1'), 'S: Fmts(w.Range("A4:C6"))', PUT("A6", '1'), 'S: Fmts(w.Range("A4:C6"))', 'S: w.Range("A6").Text', PUT("D3", '1'), 'w.Range("C3").NumberFormat = "0.000"', PUT("E3", '1'), 'S: Fmts(w.Range("C1:F4"))', 'w.Range("A1").NumberFormat = "0"')
+TB("TTbGrow", "y2_44", 'Application.AutoCorrect.AutoExpandListRange = False', PUT("A5", '1'), SIZE, 'Application.AutoCorrect.AutoExpandListRange = True', PUT("A6", '1'), SIZE, PUT("A5", '1'), SIZE, 'Application.AutoCorrect.AutoFillFormulasInLists = False', PUTF("D2", '=1'), SIZE, FORMS("A1:D4"), 'Application.AutoCorrect.AutoFillFormulasInLists = True', PUTF("D3", '=2'), FORMS("A1:D4"))
+TB("TTbGrow", "y3_44", 'w.Protect UserInterfaceOnly:=True', PUT("A5", '1'), SIZE, 'w.Unprotect', 'w.Cells.Locked = False', 'w.Protect', PUT("A5", '2'), SIZE, 'w.Unprotect', PUT("A6", '2'), SIZE)
+TB("TTbGrow", "s1_46", PUTF("A5", '=1'), SIZE, PUT("A6", '1'), SIZE, PUT("A7", '2'), SIZE, FORMS("A4:C8"), PUT("C5", '1'), PUT("A8", '5'), SIZE)
+TB("TTbGrow", "s4_46", PUTF("A5", '=1'), SIZE, PUT("B5", '1'), SIZE, PUT("C5", '1'), SIZE, PUT("A6", '1'), SIZE, PUTF("A7:C7", '=1'), SIZE, PUT("A8", '1'), SIZE, PUTF("A9", '=1'), SIZE, FORMS("A4:C9"))
+TB("TTbGrow", "s5_46", PUT("A5", '1'), SIZE, PUTF("A6", '=1'), SIZE, PUTF("C6", '=2'), SIZE, PUT("A7", '1'), SIZE, FORMS("A4:C9"))
+TB("TTbGrow", "s7_46", 'For i = 5 To 8', 'w.Cells(i, 1).Value = "n" & i', 'w.Cells(i, 2).Value = i', 'w.Cells(i, 3).Formula = "=B" & i & "*2"', 'Next i', SIZE, FORMS("A1:C9"), calc=False)
+TB("TTbGrow", "s9_46", 'For i = 5 To 7', 'w.Cells(i, 3).Formula = "=B" & i & "*3"', 'w.Cells(i, 2).Value = i', 'w.Cells(i, 1).Value = i', 'Next i', SIZE, FORMS("A1:C9"))
+TB("TTbGrow", "b3_47", PUTF("A5", '=1'), 'L.ListRows.Add', SIZE, PUT("A7", '1'), SIZE)
+TB("TTbGrow", "b4_47", PUTF("A5", '=1'), 'L.ListRows(1).Delete', PUT("A5", '1'), SIZE)
+TB("TTbGrow", "b5_47", PUTF("A5", '=1'), 'w.Rows(1).Insert', PUT("A7", '1'), SIZE, 'w.Range("G1").Select', 'ActiveCell.Value = 1', PUT("A8", '1'), SIZE)
+TB("TTbGrow", "b6_47", PUTF("A5", '=1'), PUT("A5", '3'), PUT("A6", '1'), SIZE, 'w.Range("A6").ClearContents', PUT("A6", '1'), SIZE)
+TB("TTbGrow", "b7_47", PUTF("D2", '=1'), SIZE, PUT("A5", '1'), SIZE, PUTF("E2", '=1'), SIZE, PUT("F2", '1'), SIZE, PUT("A6", '1'), SIZE)
+TB("TTbGrow", "b8_47", PUTF("A5:A6", '=1'), SIZE, PUT("A7", '1'), SIZE, PUT("A8", '"=1"'), SIZE, PUT("A9", '1'), SIZE)
+TB("TTbGrow", "e1_45", 'L.DataBodyRange.Delete', PUT("A2", '1'), 'S: L.DataBodyRange Is Nothing', SIZE, FORMS("A2:C3"), 'L.DataBodyRange.Delete', PUTF("B2", '=1'), 'S: L.DataBodyRange Is Nothing', SIZE, FORMS("A2:C3"), 'L.DataBodyRange.Delete', PUT("A2:C2", 'Array(1, 2, 3)'), FORMS("A2:C3"), 'N: L.ListRows.Count', 'L.DataBodyRange.Delete', PUT("A3", '1'), SIZE, 'N: L.ListRows.Count', 'S: Range("TB").Address')
+TB("TTbGrow", "k9_45", PUT("E2", '1'), SIZE, PUT("D3", '1'), SIZE, FORMS("A1:F5"))
+TB("TTbGrow", "k10_45", PUT("D2:E2", 'Array(1, "=B2")'), SIZE, FORMS("A1:F5"))
+TB("TTbGrow", "a1_51", 'Dim arr(1 To 2, 1 To 3) As Variant', 'arr(1, 1) = 1', PUT("A5:C6", 'arr'), SIZE, FORMS("A5:C6"))
+TB("TTbGrow", "a2_51", 'Dim arr(1 To 2, 1 To 3) As Variant', PUT("A5:C6", 'arr'), SIZE)
+TB("TTbGrow", "a4_51", 'Dim arr(1 To 2, 1 To 3) As Variant', 'arr(1, 1) = "z"', 'arr(2, 1) = ""', PUT("A4:C5", 'arr'), SIZE, FORMS("A4:C5"))
+TB("TTbGrow", "a6_51", 'Dim ar3(1 To 1, 1 To 2) As Variant', 'ar3(1, 1) = "h"', PUT("D2:E2", 'ar3'), SIZE, FORMS("A1:E1"))
+TB("TTbGrow", "g2_56", PUTF("A5", '=1'), PUT("D2", '1'), SIZE, PUT("D5", '1'), SIZE)
+TB("TTbGrow", "d1_56", 'Dim arr(1 To 5, 1 To 3) As Variant', 'For i = 1 To 5', 'arr(i, 1) = "n" & i', 'arr(i, 2) = i', 'arr(i, 3) = i * 100', 'Next i', 'w.Range("A2").Resize(5, 3).Value = arr', SIZE, FORMS("A2:C6"), PUT("A7", '1'), SIZE, FORMS("A7:C7"))
+TB("TTbGrow", "d4_56", 'Dim arr(1 To 5, 1 To 3) As Variant', 'For i = 1 To 5', 'arr(i, 1) = "n" & i', 'arr(i, 2) = i', 'arr(i, 3) = i * 100', 'Next i', 'w.Range("A2").Resize(5, 2).Value = arr', SIZE, FORMS("A2:C6"))
+TB("TTbGrow", "d5_56", 'Dim arr(1 To 5, 1 To 3) As Variant', 'For i = 1 To 5', 'arr(i, 1) = "n" & i', 'arr(i, 2) = i', 'arr(i, 3) = i * 100', 'Next i', 'L.DataBodyRange.Delete', 'w.Range("A2").Resize(5, 3).Value = arr', SIZE, FORMS("A2:C6"), PUT("A7", '1'), FORMS("A7:C7"))
+TB("TTbGrow", "d7_56", 'Dim arr(1 To 5, 1 To 3) As Variant', 'For i = 1 To 5', 'arr(i, 1) = "n" & i', 'arr(i, 2) = i', 'arr(i, 3) = i * 100', 'Next i', 'L.DataBodyRange.Delete', 'w.Range("A2").Resize(5, 2).Value = arr', SIZE, FORMS("A2:C6"))
+TB("TTbGrow", "d8_56", 'w.Range("G2").Resize(3, 3).Value = 4', 'w.Range("G2:I4").Copy w.Range("A3")', SIZE, FORMS("A2:C5"), PUT("A6", '1'), FORMS("A6:C6"))
+TB("TTbGrow", "p3_55", 'w.Range("A4:C5").FillDown', SIZE, PUT("A6", '1'), SIZE, FORMS("A5:C6"))
+TB("TTbGrow", "p9_55", PUTF("G1", '=1'), 'w.Range("G1").Cut w.Range("A5")', SIZE, PUT("A6", '1'), SIZE, FORMS("A5:C6"))
+# TTbHead
+TB("TTbHead", "g3_43", PUTF("D2", '=B2+1'), SIZE, FORMS("A1:D4"), PUTF("C3", '=B3*5'), FORMS("C2:C4"), PUT("B1", '"Many"'), 'S: L.ListColumns(2).Name', FORMS("C1:C4"), 'w.Range("A1").ClearContents', 'S: L.ListColumns(1).Name & w.Range("A1").Value', PUT("A1", '"Many"'), 'S: L.ListColumns(1).Name & w.Range("A1").Value', PUT("A1", '5'), 'S: L.ListColumns(1).Name & TypeName(w.Range("A1").Value)')
+TB("TTbHead", "h1_46", PUT("C1", '"Q1"'), PUT("D2", '1'), PUT("E2:F2", '1'), FORMS("A1:F1"))
+TB("TTbHead", "h2_46", PUT("C1", '2023'), PUT("D2", '1'), FORMS("A1:F1"))
+TB("TTbHead", "h3_46", PUT("C1", '"Jan"'), PUT("D2", '1'), FORMS("A1:F1"))
+TB("TTbHead", "h4_46", PUT("C1", '"Item 9"'), PUT("D2:E2", '1'), FORMS("A1:F1"))
+TB("TTbHead", "h8_46", PUT("B1", '"Column5"'), PUT("D2:E2", '1'), FORMS("A1:F1"))
+TB("TTbHead", "h9_46", PUT("B1", '"Q2"'), PUT("C1", '"Q1"'), PUT("D2:E2", '1'), FORMS("A1:F1"))
+TB("TTbHead", "h10_46", PUT("D1", '"Item"'), PUT("E1", '"item"'), PUT("F1", '"Item2"'), FORMS("A1:F1"))
+TB("TTbHead", "h11_46", PUT("C1", '"Monday"'), PUT("D2", '1'), FORMS("A1:F1"))
+TB("TTbHead", "a1_47", PUT("A1", '"Qty"'), FORMS("A1:C1"), PUT("C1", '"Qty"'), FORMS("A1:C1"), PUT("B1", '"QTY"'), FORMS("A1:C2"), 'L.ListColumns(3).Name = "Zed"', FORMS("A1:C2"), PUT("B1:C1", '"m"'), FORMS("A1:C2"))
+TB("TTbHead", "k3_45", PUT("D1", '""'), SIZE, PUT("D1", 'Empty'), SIZE, PUT("D1", '5'), SIZE, FORMS("A1:F5"))
+TB("TTbHead", "k6_45", PUT("D1:D5", '1'), SIZE, PUT("C2:D3", '1'), SIZE, FORMS("A1:F5"))
+TB("TTbHead", "k8_45", PUT("D1", '"Qty"'), SIZE, PUT("E2:F2", '1'), SIZE, FORMS("A1:F5"))
+TB("TTbHead", "g1_56", PUT("D2", '1'), SIZE, PUT("D1", '"zz"'), SIZE, PUTF("E2", '=[@Qty]'), SIZE, FORMS("A1:E5"), totals=True)
+# TTbCol
+TB("TTbCol", "g4_43", 'w.Range("A2:A4").ClearContents', PUTF("A2", '=B2+1'), FORMS("A1:C4"), PUT("A3", '9'), PUTF("A4", '=B4+2'), FORMS("A1:C4"), 'w.Range("B2:B4").ClearContents', PUTF("B3", '=ROW()'), FORMS("A1:C4"), 'w.Range("B4").FormulaR1C1 = "=RC[-1]+1"', FORMS("A1:C4"), 'S: Application.AutoCorrect.AutoFillFormulasInLists', calc=False)
+TB("TTbCol", "y7_44", PUTF("A2", '=1'), FORMS("A2:C4"), 'w.Range("A2:A4").ClearContents', PUTF("A3:A4", '=ROW()'), FORMS("A2:C4"), 'w.Range("A2:A4").ClearContents', PUTF("A2:B2", '=ROW()'), FORMS("A2:C4"), 'w.Range("A2:B4").ClearContents', PUT("A3", '"=ROW()"'), FORMS("A2:C4"), PUT("C2", '5'), PUTF("C3", '=9'), FORMS("A2:C4"), PUTF("C2:C4", '=8'), PUTF("C2", '=7'), FORMS("A2:C4"), calc=False)
+TB("TTbCol", "y8_44", PUTF("C3", '=[@Qty]*2'), FORMS("A2:C4"), PUT("C3", '1'), PUTF("C3", '=[@Qty]*3'), FORMS("A2:C4"), 'L.ListRows.Add', FORMS("A2:C5"), PUTF("C2:C5", '=[@Qty]*4'), 'L.ListRows.Add', FORMS("A2:C6"), PUT("C2", '1'), 'L.ListRows.Add', FORMS("A2:C7"), PUT("C2:C7", '1'), 'L.ListRows.Add', FORMS("A2:C8"), PUTF("C5", '=B5'), FORMS("A2:C8"))
+TB("TTbCol", "c1_46", 'w.Range("C3").ClearContents', PUTF("C2", '=9'), FORMS("C2:C4"), 'L.ListRows.Add', FORMS("C2:C5"))
+TB("TTbCol", "c4_46", PUTF("C2:C3", '=9'), FORMS("C2:C4"), 'L.ListRows.Add', FORMS("C2:C5"), PUTF("C5", '=8'), FORMS("C2:C5"))
+TB("TTbCol", "c5_46", PUTF("C2:C4", '=B2'), 'L.ListRows.Add', FORMS("C2:C5"), calc=False)
+TB("TTbCol", "c7_46", PUTF("C2", '=9'), 'w.Range("C2:C4").ClearContents', 'L.ListRows.Add', FORMS("C2:C5"), PUTF("C3", '=9'), FORMS("C2:C5"), 'L.ListRows.Add', FORMS("C2:C6"))
+TB("TTbCol", "c8_46", 'w.Range("C2:C4").Copy', 'w.Range("C2").PasteSpecial xlPasteValues', 'Application.CutCopyMode = False', 'L.ListRows.Add', FORMS("C2:C5"))
+TB("TTbCol", "c10_46", PUT("D1", '"n"'), PUTF("D2", '=1'), PUTF("D3", '=2'), FORMS("D2:D4"), 'L.ListRows.Add', FORMS("D2:D5"), PUTF("D5", '=[@Qty]'), FORMS("D2:D5"))
+TB("TTbCol", "c12_46", PUT("C2:C3", '1'), 'L.ListRows(3).Delete', 'L.ListRows.Add', FORMS("A2:C5"))
+TB("TTbCol", "c13_46", 'w.Range("C2").Copy w.Range("C3")', 'w.Range("B2").Copy w.Range("C4")', FORMS("C2:C4"), 'L.ListRows.Add', FORMS("C2:C5"), 'w.Range("C5").Copy w.Range("B2")', FORMS("B2:B5"))
+TB("TTbCol", "c15_46", PUT("D2", '5'), PUTF("D3", '=B3'), FORMS("D1:D4"), PUTF("E3", '=B3'), FORMS("D1:E4"), PUTF("E2", '=C2'), FORMS("D1:E4"))
+TB("TTbCol", "d2_47", PUTF("C2", '=B2*7'), PUT("C2:C4", '1'), PUTF("C2:C2", '=B2*5'), FORMS("C2:C4"), 'w.Range("C2").AutoFill w.Range("C2:C4")', FORMS("C2:C4"), 'L.ListRows.Add', FORMS("C2:C5"), 'w.Range("C2:C5").FillDown', 'L.ListRows.Add', FORMS("C2:C6"), calc=False)
+TB("TTbCol", "c1_55", PUTF("D2", '=B2+1'), FORMS("D1:D4"), SIZE)
+TB("TTbCol", "c2_55", 'L.ListColumns(3).DataBodyRange.Formula = "=[@Qty]*5"', 'L.ListRows.Add', FORMS("C2:C5"))
+TB("TTbCol", "c3_55", 'w.Range("C3").ClearContents', 'L.ListRows.Add', FORMS("C2:C5"), PUTF("C3", '=[@Qty]*7'), FORMS("C2:C5"))
+TB("TTbCol", "c5_55", PUT("D1", '"Net"'), PUTF("D2", '=[@Qty]-[@Twice]'), FORMS("D1:D4"), 'L.ListRows.Add', FORMS("D1:D5"))
+TB("TTbCol", "c6_55", PUT("D1:D4", '4'), FORMS("D1:D4"), PUT("E1", '"e"'), PUTF("E2:E4", '=[@Qty]'), 'L.ListRows.Add 1', FORMS("D1:E5"))
+TB("TTbCol", "p8_55", PUT("A5", '"x"'), PUT("B5", '2'), PUTF("C5", '=B5*3'), FORMS("A2:C5"), PUT("A6", '1'), SIZE, FORMS("A5:C6"))
+TB("TTbCol", "p12_55", 'w.Range("C5").FormulaR1C1 = "=RC[-1]*4"', SIZE, FORMS("C2:C5"), PUT("A6", '1'), SIZE, FORMS("A5:C6"))
+TB("TTbCol", "p13_55", 'w.Range("A5").Formula2 = "=1"', SIZE, FORMS("A5:C5"), PUT("A6", '1'), SIZE, FORMS("A5:C6"), 'w.Range("C2").Formula2 = "=B2*9"', FORMS("C2:C6"))
+TB("TTbCol", "p14_55", 'Dim ar(1 To 2, 1 To 3) As Variant', 'ar(1, 1) = "x"', 'ar(1, 2) = 2', 'ar(1, 3) = "=B5*2"', 'ar(2, 1) = "y"', PUT("A5:C6", 'ar'), SIZE, FORMS("A5:C6"), PUT("A7", '1'), SIZE, FORMS("A7:C7"))
+TB("TTbCol", "a1_56", 'w.Range("C2").ClearContents', PUTF("C4", '=[@Qty]*7'), FORMS("C2:C5"), 'w.Range("C3").ClearContents', PUTF("C4", '=[@Qty]*8'), FORMS("C2:C5"), 'w.Range("C2:C3").ClearContents', PUTF("C4", '=[@Qty]*9'), FORMS("C2:C5"), PUT("C3", '5'), PUTF("C2", '=[@Qty]*6'), FORMS("C2:C5"))
+TB("TTbCol", "a2_56", 'w.Range("C2").ClearContents', 'w.Range("C3").ClearContents', 'w.Range("C4").ClearContents', 'L.ListRows.Add', FORMS("C2:C5"), PUTF("C3", '=[@Qty]*7'), FORMS("C2:C5"))
+TB("TTbCol", "b1_56", 'w.Range("A5:C5").Formula = Array("=1", "=2", "=3")', SIZE, PUT("A6", '1'), SIZE, FORMS("A5:C6"))
+TB("TTbCol", "b3_56", 'Dim fa(1 To 3, 1 To 1) As Variant', 'fa(1, 1) = "=B2*4"', 'fa(2, 1) = "=B3*4"', 'fa(3, 1) = "=B4*4"', 'w.Range("C2:C4").Formula = fa', FORMS("C2:C5"), 'L.ListRows.Add', FORMS("C2:C5"))
+TB("TTbCol", "b4_56", PUTF("C2:C4", '=[@Qty]*4'), PUT("A5", '1'), FORMS("C2:C5"))
+TB("TTbCol", "f1_56", PUT("C2", '1'), PUT("A3", '1'), FORMS("A3:C3"), rows=1)
+TB("TTbCol", "f3_56", 'w.Range("C2").ClearContents', PUT("A3", '1'), FORMS("A2:C3"), rows=1)
+TB("TTbCol", "k1_56", PUT("C1:C4", '4'), PUT("A5", '1'), FORMS("A1:C5"))
+TB("TTbCol", "k3_56", 'w.Range("A2:C4").ClearContents', PUT("A5", '1'), FORMS("A1:C5"))
+TB("TTbCol", "m1_57", 'Dim fa(1 To 3, 1 To 1) As Variant', 'fa(1, 1) = "=B2*4"', 'fa(2, 1) = "=B3*5"', 'fa(3, 1) = "=B4*4"', 'w.Range("C2:C4").Formula = fa', FORMS("C2:C4"), 'L.ListRows.Add', FORMS("C2:C5"))
+TB("TTbCol", "m2_57", 'Dim fa(1 To 3, 1 To 1) As Variant', 'fa(1, 1) = "=B2*4"', 'fa(2, 1) = 5', 'fa(3, 1) = "=B4*4"', 'w.Range("C2:C4").Formula = fa', FORMS("C2:C4"), 'L.ListRows.Add', FORMS("C2:C5"))
+TB("TTbCol", "m3_57", 'Dim fa(1 To 3, 1 To 1) As Variant', 'fa(1, 1) = 1', 'fa(2, 1) = 5', 'fa(3, 1) = "=B4*4"', 'w.Range("C2:C4").Formula = fa', FORMS("C2:C4"), 'L.ListRows.Add', FORMS("C2:C5"))
+# TTbRefs
+TB("TTbRefs", "r1_46", PUTF("H1", '=SUM(A2:C4)'), PUTF("H2", '=SUM(A1:C4)'), PUTF("H3", '=SUM(A2:B4)'), PUTF("H4", '=SUM(B2:D4)'), PUTF("H5", '=SUM(B$2:B$4)'), PUTF("H6", '=SUM($B$2:$B4)'), PUTF("H7", '=COUNTA(A1:A4)'), PUTF("H8", '=SUM(B2:B4,B4)'), PUTF("H9", '=SUM(C2:C4)+B2'), PUTF("H10", '=SUM(A2:F4)'), 'Worksheets("MV").Range("A1").Formula = "=SUM(WS!B2:B4)"', 'ThisWorkbook.Names.Add "gn_WS", "=WS!$B$2:$B$4"', PUT("A5", '1'), SIZE, FORMS("H1:H10"), 'S: Worksheets("MV").Range("A1").Formula', 'S: ThisWorkbook.Names("gn_WS").RefersTo', 'ThisWorkbook.Names("gn_WS").Delete', 'Worksheets("MV").Range("A1").ClearContents')
+TB("TTbRefs", "r2_46", PUTF("H1", '=SUM(A2:C4)'), PUTF("H2", '=SUM(A1:C4)'), PUTF("H3", '=SUM(A2:B4)'), PUTF("H4", '=SUM(B2:D4)'), PUTF("H5", '=SUM(B$2:B$4)'), PUTF("H6", '=SUM($B$2:$B4)'), PUTF("H7", '=COUNTA(A1:A4)'), PUTF("H8", '=SUM(B2:B4,B4)'), PUTF("H9", '=SUM(C2:C4)+B2'), PUTF("H10", '=SUM(A2:F4)'), 'Worksheets("MV").Range("A1").Formula = "=SUM(WS!B2:B4)"', 'ThisWorkbook.Names.Add "gn_WS", "=WS!$B$2:$B$4"', 'L.ListRows.Add', SIZE, FORMS("H1:H10"), 'S: Worksheets("MV").Range("A1").Formula', 'S: ThisWorkbook.Names("gn_WS").RefersTo', 'ThisWorkbook.Names("gn_WS").Delete', 'Worksheets("MV").Range("A1").ClearContents')
+TB("TTbRefs", "r3_46", PUTF("H1", '=SUM(A2:C4)'), PUTF("H2", '=SUM(A1:C4)'), PUTF("H3", '=SUM(A2:B4)'), PUTF("H4", '=SUM(B2:D4)'), PUTF("H5", '=SUM(B$2:B$4)'), PUTF("H6", '=SUM($B$2:$B4)'), PUTF("H7", '=COUNTA(A1:A4)'), PUTF("H8", '=SUM(B2:B4,B4)'), PUTF("H9", '=SUM(C2:C4)+B2'), PUTF("H10", '=SUM(A2:F4)'), 'Worksheets("MV").Range("A1").Formula = "=SUM(WS!B2:B4)"', 'ThisWorkbook.Names.Add "gn_WS", "=WS!$B$2:$B$4"', PUT("D1", '1'), SIZE, FORMS("H1:H10"), 'S: Worksheets("MV").Range("A1").Formula', 'S: ThisWorkbook.Names("gn_WS").RefersTo', 'ThisWorkbook.Names("gn_WS").Delete', 'Worksheets("MV").Range("A1").ClearContents')
+TB("TTbRefs", "r5_46", PUTF("H1", '=SUM(A2:C4)'), PUTF("H2", '=SUM(A1:C4)'), PUTF("H3", '=SUM(A2:B4)'), PUTF("H4", '=SUM(B2:D4)'), PUTF("H5", '=SUM(B$2:B$4)'), PUTF("H6", '=SUM($B$2:$B4)'), PUTF("H7", '=COUNTA(A1:A4)'), PUTF("H8", '=SUM(B2:B4,B4)'), PUTF("H9", '=SUM(C2:C4)+B2'), PUTF("H10", '=SUM(A2:F4)'), 'Worksheets("MV").Range("A1").Formula = "=SUM(WS!B2:B4)"', 'ThisWorkbook.Names.Add "gn_WS", "=WS!$B$2:$B$4"', 'L.ListRows.Add', SIZE, FORMS("H1:H10"), 'S: Worksheets("MV").Range("A1").Formula', 'S: ThisWorkbook.Names("gn_WS").RefersTo', 'ThisWorkbook.Names("gn_WS").Delete', 'Worksheets("MV").Range("A1").ClearContents', totals=True)
+TB("TTbRefs", "r7_46", PUTF("C2", '=SUM(B$2:B2)'), FORMS("C2:C4"), PUT("A5", '1'), FORMS("C2:C5"), 'L.ListRows.Add', FORMS("C2:C6"), calc=False)
+TB("TTbRefs", "r8_46", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$2:B2)'), FORMS("C2:C4"), PUT("A5", '1'), FORMS("C2:C5"), 'L.ListRows.Add', FORMS("C2:C6"), calc=False)
+TB("TTbRefs", "c1_47", PUTF("H1", '=SUM(B1:B6)'), PUTF("H2", '=SUM(B2:B6)'), PUTF("H3", '=SUM(B3:B6)'), PUTF("H4", '=SUM(B4:B6)'), PUTF("H5", '=SUM(B4:B7)'), PUTF("H6", '=SUM(A3:B6)'), PUT("A7", '1'), SIZE, FORMS("H1:H6"), at=2)
+TB("TTbRefs", "r1_51", PUTF("H1", '=SUM(B2:B4)'), PUTF("H2", '=SUM(B2:B3)'), PUTF("H3", '=SUM(B3:B4)'), PUTF("H4", '=SUM(B1:B4)'), PUTF("H5", '=SUM(B2)'), PUTF("H6", '=SUM(B4)'), PUTF("H7", '=SUM(A2:C4)'), PUTF("H8", '=SUM(B2:B5)'), PUTF("H9", '=SUM(A2:D4)'), PUTF("H10", '=SUM(B:B)'), PUTF("H11", '=SUM(B5:B6)'), 'ThisWorkbook.Names.Add "nmWSa", "=WS!$A$1:$C$4"', 'ThisWorkbook.Names.Add "nmWSb", "=WS!$B$2:$B$4"', 'L.ListRows.Add 1', FORMS("H1:H11"), 'S: ThisWorkbook.Names("nmWSa").RefersTo & ThisWorkbook.Names("nmWSb").RefersTo')
+TB("TTbRefs", "r2_51", PUTF("H1", '=SUM(B2:B4)'), PUTF("H2", '=SUM(B2:B3)'), PUTF("H3", '=SUM(B3:B4)'), PUTF("H4", '=SUM(B1:B4)'), PUTF("H5", '=SUM(B2)'), PUTF("H6", '=SUM(B4)'), PUTF("H7", '=SUM(A2:C4)'), PUTF("H8", '=SUM(B2:B5)'), PUTF("H9", '=SUM(A2:D4)'), PUTF("H10", '=SUM(B:B)'), PUTF("H11", '=SUM(B5:B6)'), 'ThisWorkbook.Names.Add "nmWSa", "=WS!$A$1:$C$4"', 'ThisWorkbook.Names.Add "nmWSb", "=WS!$B$2:$B$4"', 'L.ListRows.Add 2', FORMS("H1:H11"), 'S: ThisWorkbook.Names("nmWSa").RefersTo & ThisWorkbook.Names("nmWSb").RefersTo')
+TB("TTbRefs", "r6_51", PUTF("H1", '=SUM(B2:B4)'), PUTF("H2", '=SUM(B2:B3)'), PUTF("H3", '=SUM(B3:B4)'), PUTF("H4", '=SUM(B1:B4)'), PUTF("H5", '=SUM(B2)'), PUTF("H6", '=SUM(B4)'), PUTF("H7", '=SUM(A2:C4)'), PUTF("H8", '=SUM(B2:B5)'), PUTF("H9", '=SUM(A2:D4)'), PUTF("H10", '=SUM(B:B)'), PUTF("H11", '=SUM(B5:B6)'), 'ThisWorkbook.Names.Add "nmWSa", "=WS!$A$1:$C$4"', 'ThisWorkbook.Names.Add "nmWSb", "=WS!$B$2:$B$4"', 'L.ListRows(1).Delete', FORMS("H1:H11"), 'S: ThisWorkbook.Names("nmWSa").RefersTo & ThisWorkbook.Names("nmWSb").RefersTo')
+TB("TTbRefs", "r7_51", PUTF("H1", '=SUM(B2:B4)'), PUTF("H2", '=SUM(B2:B3)'), PUTF("H3", '=SUM(B3:B4)'), PUTF("H4", '=SUM(B1:B4)'), PUTF("H5", '=SUM(B2)'), PUTF("H6", '=SUM(B4)'), PUTF("H7", '=SUM(A2:C4)'), PUTF("H8", '=SUM(B2:B5)'), PUTF("H9", '=SUM(A2:D4)'), PUTF("H10", '=SUM(B:B)'), PUTF("H11", '=SUM(B5:B6)'), 'ThisWorkbook.Names.Add "nmWSa", "=WS!$A$1:$C$4"', 'ThisWorkbook.Names.Add "nmWSb", "=WS!$B$2:$B$4"', 'L.ListRows(3).Delete', FORMS("H1:H11"), 'S: ThisWorkbook.Names("nmWSa").RefersTo & ThisWorkbook.Names("nmWSb").RefersTo')
+TB("TTbRefs", "a1_52", PUTF("H1", '=SUM(B2)'), PUTF("H2", '=SUM(B2:B2)'), PUTF("H3", '=SUM(A2:C2)'), PUTF("H4", '=SUM(B1:B2)'), PUTF("H5", '=B2+1'), PUTF("H6", '=SUM($B$2)'), PUTF("H7", '=SUM(B2:B3)'), 'ThisWorkbook.Names.Add "nnWSa", "=WS!$B$2"', 'ThisWorkbook.Names.Add "nnWSb", "=WS!$A$2:$C$2"', 'L.ListRows.Add 1', FORMS("H1:H7"), 'S: ThisWorkbook.Names("nnWSa").RefersTo & ThisWorkbook.Names("nnWSb").RefersTo', SIZE, rows=1)
+TB("TTbRefs", "a3_52", PUTF("H1", '=SUM(B2)'), PUTF("H2", '=SUM(B2:B2)'), PUTF("H3", '=SUM(A2:C2)'), PUTF("H4", '=SUM(B1:B2)'), PUTF("H5", '=B2+1'), PUTF("H6", '=SUM($B$2)'), PUTF("H7", '=SUM(B2:B3)'), 'ThisWorkbook.Names.Add "nnWSa", "=WS!$B$2"', 'ThisWorkbook.Names.Add "nnWSb", "=WS!$A$2:$C$2"', PUT("A3", '1'), FORMS("H1:H7"), 'S: ThisWorkbook.Names("nnWSa").RefersTo & ThisWorkbook.Names("nnWSb").RefersTo', SIZE, rows=1)
+TB("TTbRefs", "a4_52", 'L.ListRows(1).Delete', PUTF("H1", '=SUM(B2)'), PUTF("H2", '=SUM(B2:B2)'), PUTF("H3", '=SUM(A2:C2)'), PUTF("H4", '=SUM(B1:B2)'), PUTF("H5", '=B2+1'), PUTF("H6", '=SUM($B$2)'), PUTF("H7", '=SUM(B2:B3)'), 'ThisWorkbook.Names.Add "nnWSa", "=WS!$B$2"', 'ThisWorkbook.Names.Add "nnWSb", "=WS!$A$2:$C$2"', 'L.ListRows.Add', FORMS("H1:H7"), 'S: ThisWorkbook.Names("nnWSa").RefersTo & ThisWorkbook.Names("nnWSb").RefersTo', SIZE, 'L.ListRows.Add', FORMS("H1:H7"), 'S: ThisWorkbook.Names("nnWSa").RefersTo & ThisWorkbook.Names("nnWSb").RefersTo', SIZE, rows=1)
+TB("TTbRefs", "a5_52", PUTF("H1", '=SUM(B2)'), PUTF("H2", '=SUM(B2:B2)'), PUTF("H3", '=SUM(A2:C2)'), PUTF("H4", '=SUM(B1:B2)'), PUTF("H5", '=B2+1'), PUTF("H6", '=SUM($B$2)'), PUTF("H7", '=SUM(B2:B3)'), 'ThisWorkbook.Names.Add "nnWSa", "=WS!$B$2"', 'ThisWorkbook.Names.Add "nnWSb", "=WS!$A$2:$C$2"', 'L.ListRows(1).Delete', FORMS("H1:H7"), 'S: ThisWorkbook.Names("nnWSa").RefersTo & ThisWorkbook.Names("nnWSb").RefersTo', SIZE, PUT("A2", '3'), FORMS("H1:H7"), 'S: ThisWorkbook.Names("nnWSa").RefersTo & ThisWorkbook.Names("nnWSb").RefersTo', SIZE, FORMS("A2:C2"), rows=1)
+TB("TTbRefs", "v1_54", 'Dim ra As Object, rb As Object, rc As Object, rd As Object, re As Object, rf As Object', 'Set ra = w.Range("A2:C4")', 'Set rb = L.DataBodyRange', 'Set rc = w.Range("B1:B4")', 'Set rd = w.Range("B4")', 'Set re = L.Range', 'Set rf = w.Range("B2:B6")', PUT("A5", '1'), 'S: ra.Address & rb.Address & rc.Address', 'S: rd.Address & re.Address & rf.Address')
+TB("TTbRefs", "v2_54", 'Dim ra As Object, rb As Object, rc As Object, rd As Object, re As Object, rf As Object', 'Set ra = w.Range("A2:C4")', 'Set rb = L.DataBodyRange', 'Set rc = w.Range("B1:B4")', 'Set rd = w.Range("B4")', 'Set re = L.Range', 'Set rf = w.Range("B2:B6")', 'L.ListRows.Add', 'S: ra.Address & rb.Address & rc.Address', 'S: rd.Address & re.Address & rf.Address')
+TB("TTbRefs", "v3_54", 'Dim ra As Object, rb As Object, rc As Object, rd As Object, re As Object, rf As Object', 'Set ra = w.Range("A2:C4")', 'Set rb = L.DataBodyRange', 'Set rc = w.Range("B1:B4")', 'Set rd = w.Range("B4")', 'Set re = L.Range', 'Set rf = w.Range("B2:B6")', 'L.ListRows.Add 1', 'S: ra.Address & rb.Address & rc.Address', 'S: rd.Address & re.Address & rf.Address')
+TB("TTbRefs", "v4_54", 'Dim ra As Object, rb As Object, rc As Object, rd As Object, re As Object, rf As Object', 'Set ra = w.Range("A2:C4")', 'Set rb = L.DataBodyRange', 'Set rc = w.Range("B1:B4")', 'Set rd = w.Range("B4")', 'Set re = L.Range', 'Set rf = w.Range("B2:B6")', 'L.ListRows.Add 2', 'S: ra.Address & rb.Address & rc.Address', 'S: rd.Address & re.Address & rf.Address')
+TB("TTbRefs", "v5_54", 'Dim ra As Object, rb As Object, rc As Object, rd As Object, re As Object, rf As Object', 'Set ra = w.Range("A2:C4")', 'Set rb = L.DataBodyRange', 'Set rc = w.Range("B1:B4")', 'Set rd = w.Range("B4")', 'Set re = L.Range', 'Set rf = w.Range("B2:B6")', 'L.ListRows(1).Delete', 'S: ra.Address & rb.Address & rc.Address', 'S: rd.Address & re.Address & rf.Address')
+TB("TTbRefs", "v6_54", 'Dim ra As Object, rb As Object, rc As Object, rd As Object, re As Object, rf As Object', 'Set ra = w.Range("A2:C4")', 'Set rb = L.DataBodyRange', 'Set rc = w.Range("B1:B4")', 'Set rd = w.Range("B4")', 'Set re = L.Range', 'Set rf = w.Range("B2:B6")', PUT("D1", '"x"'), 'S: ra.Address & rb.Address & rc.Address', 'S: rd.Address & re.Address & rf.Address')
+# TTbSide
+TB("TTbSide", "r1_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'w.Rows(2).Insert', FORMS("H21:H25"), FORMS("A1:C3"), SIZE)
+TB("TTbSide", "r2_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'w.Rows(3).Insert', FORMS("H21:H25"), FORMS("A1:C3"), SIZE)
+TB("TTbSide", "r3_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'w.Rows(5).Insert', FORMS("H21:H25"), SIZE, PUT("A5", '1'), SIZE)
+TB("TTbSide", "r4_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'w.Rows("2:3").Insert', FORMS("H22:H26"), FORMS("A1:C4"), SIZE)
+TB("TTbSide", "r5_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'w.Range("A2:C2").Insert xlDown', FORMS("H20:H24"), FORMS("A1:C3"), SIZE)
+TB("TTbSide", "r6_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'w.Range("A3:C4").Insert xlDown', FORMS("H20:H24"), FORMS("A1:C6"), SIZE)
+TB("TTbSide", "r7_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'w.Range("A5:C5").Insert xlDown', FORMS("H20:H24"), SIZE)
+TB("TTbSide", "r8_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'E: w.Range("A3:B3").Insert xlDown', FORMS("H20:H24"), SIZE, FORMS("A1:C6"))
+TB("TTbSide", "r9_55", PUTF("H20", '=SUM(B2:B4)'), PUTF("H21", '=SUM(B2:B3)'), PUTF("H22", '=SUM(B1:B4)'), PUTF("H23", '=SUM(B2:B5)'), PUTF("H24", '=SUM(A2:C4)'), 'E: w.Range("B3").Insert', FORMS("H20:H24"), SIZE, FORMS("A1:C6"))
+TB("TTbSide", "d1_55", 'E: w.Range("A2").Delete xlToLeft', SIZE, FORMS("A1:C3"), 'E: w.Range("A3").Delete', SIZE, FORMS("A1:C3"), 'E: w.Range("A2:C3").Delete', SIZE)
+TB("TTbSide", "d2_55", 'E: w.Range("A3:C6").Delete xlUp', SIZE, 'E: w.Range("A1:C1").Delete', 'E: w.Range("A1:C2").Delete xlUp', SIZE, FORMS("A1:C3"), rows=5, below=[['u', 1], ['v', 2]])
+TB("TTbSide", "d3_55", 'E: w.Range("A3:E3").Delete xlUp', SIZE, FORMS("A1:E4"), rows=4)
+TB("TTbSide", "h1_56", 'w.Range("B3").Insert xlDown', SIZE, FORMS("A1:C5"))
+TB("TTbSide", "h2_56", 'w.Range("B3:B4").Insert xlDown', SIZE, FORMS("A1:C6"))
+TB("TTbSide", "h3_56", 'w.Range("A3").Insert xlDown', SIZE, FORMS("A1:C5"), 'E: w.Range("B2:C2").Insert xlDown', SIZE)
+TB("TTbSide", "h4_56", 'w.Range("A2:C2").NumberFormat = "0.0"', 'w.Range("A1:C1").NumberFormat = "0"', 'w.Range("A2:C2").Insert xlDown', 'S: Fmts(w.Range("A1:C3"))', 'L.ListRows.Add 1', 'S: Fmts(w.Range("A1:C3"))', 'w.Rows(2).Insert', 'S: Fmts(w.Range("A1:C3"))')
+TB("TTbSide", "j1_56", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2*$F$1+F$2'), 'w.Rows(2).Insert', FORMS("C2:C5"), 'w.Rows(1).Insert', 'L.ListRows.Add', FORMS("C3:C7"), 'w.Columns(1).Insert', 'L.ListRows.Add', FORMS("D3:D8"), calc=False)
+TB("TTbSide", "j2_56", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2+E2'), 'w.Range("E1").Insert xlDown', FORMS("C2:C4"), 'L.ListRows.Add', FORMS("C2:C5"), calc=False)
+TB("TTbSide", "j3_56", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$2:B2)'), 'L.ListRows.Add', FORMS("C2:C5"), PUT("A6", '1'), FORMS("C2:C6"), calc=False)
+# TTbLine
+TB("TTbLine", "i1_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2+$F$1+$F$2+$F$3+$F$4+$F$9'), 'w.Rows(2).Insert', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C7"), calc=False)
+TB("TTbLine", "i2_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2+$F$1+$F$2+$F$3+$F$4+$F$9'), 'w.Rows(3).Insert', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C7"), calc=False)
+TB("TTbLine", "d1_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2+$F$1+$F$2+$F$3+$F$4+$F$9'), 'w.Rows(2).Delete', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C6"), calc=False)
+TB("TTbLine", "d2_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2+$F$1+$F$2+$F$3+$F$4+$F$9'), 'w.Rows(3).Delete', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C6"), calc=False)
+TB("TTbLine", "a2_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=$A$1+$A$2+$A$3+$A$4+$A$9'), 'L.ListRows.Add 1', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C7"), calc=False)
+TB("TTbLine", "r1_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=$A$1+$A$2+$A$3+$A$4+$A$9'), 'L.ListRows(1).Delete', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C6"), calc=False)
+TB("TTbLine", "s1_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2/SUM($B$2:$B$4)'), 'L.ListRows.Add', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C7"), calc=False)
+TB("TTbLine", "s2_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2/SUM($B$2:$B$4)'), PUT("A5", '1'), FORMS("C2:C6"), PUT("A6", '1'), FORMS("C2:C7"), calc=False)
+TB("TTbLine", "s3_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2/SUM($B$2:$B$4)'), 'L.ListRows.Add 1', FORMS("C2:C6"), 'L.ListRows.Add 2', FORMS("C2:C7"), calc=False)
+TB("TTbLine", "s4_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2/SUM($B$2:$B$4)'), 'L.ListRows(1).Delete', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C6"), calc=False)
+TB("TTbLine", "s6_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2/SUM($B$2:$B$4)'), 'w.Rows(3).Insert', FORMS("C2:C6"), 'w.Rows(2).Insert', FORMS("C2:C7"), calc=False)
+TB("TTbLine", "s9_58", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$2:B2)/SUM($B$1:$B$4)'), 'L.ListRows.Add', FORMS("C2:C6"), PUT("A6", '1'), FORMS("C2:C7"), calc=False)
+TB("TTbLine", "m1_59", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B2:B$4)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B2:B$2)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B1:B$2)'), PUT("A5", '1'), FORMS("C2:C5"), calc=False)
+TB("TTbLine", "m4_59", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$2:B4)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$2:B2)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$1:B2)'), PUT("A5", '1'), FORMS("C2:C5"), calc=False)
+TB("TTbLine", "m7_59", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$2:$B$4)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$2:$B$2)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$1:$B$2)'), PUT("A5", '1'), FORMS("C2:C5"), calc=False)
+TB("TTbLine", "m12_59", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM($B$2:B4)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM($B$2:B2)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM($B$1:B2)'), PUT("A5", '1'), FORMS("C2:C5"), calc=False)
+TB("TTbLine", "m15_59", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM($B$2:$B$4)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM($B$2:$B$2)'), PUT("A5", '1'), FORMS("C2:C5"), 'w.Range("A5:C5").Delete xlUp', 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM($B$1:$B$2)'), PUT("A5", '1'), FORMS("C2:C5"), calc=False)
+TB("TTbLine", "n2_59", PUTF("C2", '=SUM($B2:$B4)'), PUTF("C4", '=SUM(B2:B4)'), PUT("A5", '1'), FORMS("C2:C5"), 'L.ListRows.Add', FORMS("C2:C6"), calc=False)
+TB("TTbLine", "n3_59", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2+B3'), 'w.Rows(3).Insert', FORMS("C2:C5"), 'L.ListRows.Add', FORMS("C2:C6"), 'L.ListRows(2).Delete', FORMS("C2:C5"), 'w.Rows(5).Insert', FORMS("C2:C7"), calc=False)
+TB("TTbLine", "n5_59", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=B2+B1'), 'w.Rows(3).Insert', FORMS("C2:C5"), 'w.Rows(2).Insert', FORMS("C2:C6"), 'L.ListRows.Add', FORMS("C2:C7"), calc=False)
+TB("TTbLine", "n8_59", 'w.Range("C2:C4").ClearContents', PUTF("C2", '=SUM(B$2:B2)'), 'L.ListRows.Add 1', FORMS("C2:C5"), 'L.ListRows.Add 2', FORMS("C2:C6"), calc=False)
+TB("TTbLine", "o1_59", 'w.Range("C2").ClearContents', PUTF("C2", '=SUM($B$2:$B$2)'), PUT("A3", '1'), FORMS("C2:C5"), calc=False, rows=1)
+TB("TTbLine", "o2_59", 'w.Range("C2").ClearContents', PUTF("C2", '=SUM(B$2:B2)'), PUT("A3", '1'), FORMS("C2:C5"), 'L.ListRows.Add', FORMS("C2:C5"), calc=False, rows=1)
+# TTbText
+TB("TTbText", "b1_52", PUTF("C2", '=SUM(TB)'), PUTF("C3", '=COUNTA(TB[#All])'), PUTF("C4", '=TB[[#Headers],[Qty]]'), FORMS("C2:C4"), PUTF("C2", '=COUNTA(TB[#Headers])'), PUTF("C3", '=COUNTA(TB[@])'), PUTF("C4", '=SUM(TB[@[Qty]:[Qty]])'), FORMS("C2:C4"), PUTF("C2", '=SUM(TB[[Item]:[Qty]])'), PUTF("C3", '=COUNTA(TB[[#All],[Qty]])'), PUTF("C4", '=SUM(tbsx7T[qty])'), FORMS("C2:C4"), calc=False)
+TB("TTbText", "b2_52", 'E: w.Range("C2").Formula = "=[@qty]*2"', FORMS("C2:C2"), 'E: w.Range("C3").Formula = "=SUM([ Qty ])"', FORMS("C3:C3"), 'E: w.Range("C4").Formula = "=[[#Headers],[Qty]]"', FORMS("C4:C4"), 'E: w.Range("C2").Formula = "=COUNTA([#Headers])"', FORMS("C2:C2"), 'E: w.Range("C3").Formula = "=COUNTA([@])"', FORMS("C3:C3"), 'E: w.Range("C4").Formula = "=[Qty]"', 'S: w.Range("C4").Formula & w.Range("C4").Text', 'E: w.Range("C4").Formula = "=[[#This Row],[Qty]]"', FORMS("C4:C4"), calc=False)
+TB("TTbText", "n1_52", PUT("A1", '"Q1"'), PUT("B1", '"2023"'), PUT("C1", '"Été"'), PUTF("E2", '=TB[@[Q1]]'), PUTF("E3", '=TB[@[2023]]'), PUTF("E4", '=TB[@[Été]]'), PUTF("F2", '=COUNTA(TB[[Q1]])'), PUTF("F3", '=COUNTA(TB[[2023]])'), PUTF("F4", '=COUNTA(TB[[Été]])'), FORMS("E2:F4"), calc=False)
+TB("TTbText", "n2_52", PUT("A1", '"a.b"'), PUT("B1", '"a-b"'), PUT("C1", '"a(b"'), PUTF("E2", '=TB[@[a.b]]'), PUTF("E3", '=TB[@[a-b]]'), PUTF("E4", '=TB[@[a(b]]'), PUTF("F2", '=COUNTA(TB[[a.b]])'), PUTF("F3", '=COUNTA(TB[[a-b]])'), PUTF("F4", '=COUNTA(TB[[a(b]])'), FORMS("E2:F4"), calc=False)
+TB("TTbText", "n3_52", PUT("A1", '"a:b"'), PUT("B1", '"a,b"'), PUT("C1", '"a&b"'), PUTF("E2", '=TB[@[a:b]]'), PUTF("E3", '=TB[@[a,b]]'), PUTF("E4", '=TB[@[a&b]]'), PUTF("F2", '=COUNTA(TB[[a:b]])'), PUTF("F3", '=COUNTA(TB[[a,b]])'), PUTF("F4", '=COUNTA(TB[[a&b]])'), FORMS("E2:F4"), calc=False)
+TB("TTbText", "n4_52", PUT("A1", '"x1y"'), PUT("B1", '"a\'b"'), PUT("C1", '"a]b"'), PUTF("E2", '=TB[@[x1y]]'), PUTF("E3", "=TB[@[a''b]]"), PUTF("E4", "=TB[@[a']b]]"), PUTF("F2", '=COUNTA(TB[[x1y]])'), PUTF("F3", "=COUNTA(TB[[a''b]])"), PUTF("F4", "=COUNTA(TB[[a']b]])"), FORMS("E2:F4"), calc=False)
+TB("TTbText", "n5_52", PUT("A1", '"a/b"'), PUT("B1", '"a%b"'), PUT("C1", '"a$b"'), PUTF("E2", '=TB[@[a/b]]'), PUTF("E3", '=TB[@[a%b]]'), PUTF("E4", '=TB[@[a$b]]'), PUTF("F2", '=COUNTA(TB[[a/b]])'), PUTF("F3", '=COUNTA(TB[[a%b]])'), PUTF("F4", '=COUNTA(TB[[a$b]])'), FORMS("E2:F4"), calc=False)
+TB("TTbText", "e1_52", 'E: Set x = Range("TB[@Qty]")', 'S: Range("TB[[#Headers],[Qty]]").Address & Range("TB[]").Address & Range("TB[[Item]:[Qty]]").Address & Range("TB[[#All],[Qty]]").Address & Range("tb[qty]").Address', 'S: w.Range("TB[#Headers]").Address', 'S: TypeName(Evaluate("SUM(TB[Qty])")) & Evaluate("SUM(TB[Qty])")', 'S: w.Range("C2").FormulaR1C1', 'w.Range("G2").FormulaR1C1 = "=SUM(TB[Qty])+R1C9"', FORMS("G2:G2"), 'w.Range("C3").Copy w.Range("G3")', FORMS("G3:G3"), 'S: w.Range("G3").Text', 'w.Range("C2").Copy Worksheets("MW").Range("G9")', 'S: Worksheets("MW").Range("G9").Formula & Worksheets("MW").Range("G9").Text', 'Worksheets("MW").Range("G9").Clear')
+TB("TTbText", "a2_53", 'S: Got(w.Range("G2"), "=SUM(TB[Qty]*2)")', 'S: Got(w.Range("G2"), "=SUMPRODUCT(TB[Qty]*TB[Twice])")', 'S: Got(w.Range("G2"), "=SUMPRODUCT(TB[Qty],TB[Twice])")', 'S: Got(w.Range("G2"), "=TB[Qty]*2")', 'S: Got(w.Range("G2"), "=IF(TB[Qty]>1,1,0)")', 'S: Got(w.Range("G2"), "=TB")', 'S: Got(w.Range("G2"), "=INDEX(TB,2,3)")', 'S: Got(w.Range("G2"), "=VLOOKUP(""i2"",TB,2,FALSE)")', 'S: Got(w.Range("G2"), "=VLOOKUP(""i2"",TB[#All],3,0)")', 'S: Got(w.Range("G2"), "=TB[#Headers]")', 'S: Got(w.Range("G2"), "=TB[[Item]:[Qty]]")', 'S: Got(w.Range("G2"), "=TB[#All]")', 'S: Got(w.Range("G2"), "=-TB[Qty]")', 'S: Got(w.Range("G2"), "=(TB[Qty])")')
+TB("TTbText", "a6_53", 'S: Got(w.Range("G1"), "=TB[@Qty]")', 'S: Got(w.Range("G1"), "=TB[Qty]")', 'S: Got(w.Range("G1"), "=TB[@]")', 'S: Got(w.Range("G1"), "=SUM(TB[@])")', 'S: Got(w.Range("B7"), "=TB[Qty]")', 'S: Got(w.Range("B7"), "=TB[@Qty]")', 'S: Got(w.Range("B7"), "=B2:B4")', 'S: Got(w.Range("B7"), "=TB[[#All],[Qty]]")', 'S: Got(w.Range("B7"), "=TB[#Headers]")', 'S: Got(w.Range("B12"), "=TB")', 'S: Got(w.Range("B12"), "=TB[#Headers]")', 'S: Got(w.Range("B12"), "=TB[[#Headers],[Qty]]")')
+TB("TTbText", "q1_50", PUTF("E1", '=SUM(TB[Qty])'), PUTF("C2", '=SUM(TB[Qty])'), PUTF("C3", '=SUM([Qty])+[@Qty]'), PUTF("C4", '=TB[@Qty]'), FORMS("C2:C4"), 'E: w.Range("G2").Formula = "=[@Qty]"', PUTF("G2", '=TB[@Qty]'), PUTF("G6", '=TB[@Qty]'), 'S: w.Range("G2").Formula & w.Range("G2").Text & w.Range("G6").Formula & w.Range("G6").Text', PUTF("G3", '=TB[[#Headers],[Qty]]'), 'S: w.Range("G3").Formula & w.Range("G3").Text', PUTF("G4", '=COUNTA(TB[[Item]:[Qty]])'), 'S: w.Range("G4").Formula & w.Range("G4").Text', PUTF("I1", '=COUNTA(TB[#All])'), 'S: w.Range("I1").Formula & w.Range("I1").Text', PUTF("I2", '=COUNTA(TB[@])'), 'S: w.Range("I2").Formula & w.Range("I2").Text', PUTF("I3", '=SUM(TB[@[Qty]:[Twice]])'), 'S: w.Range("I3").Formula & w.Range("I3").Text', calc=False)
+TB("TTbText", "q3_50", 'S: L.Range(2, 1).Value & L.DataBodyRange.Cells(1, 2).Value & L.ListRows.Count & L.ListColumns.Count', 'S: TypeName(L.ListRows.Add) & TypeName(L.ListRows) & TypeName(L.ListColumns) & TypeName(w.ListObjects) & TypeName(L.ListColumns(1)) & TypeName(L)', 'S: w.ListObjects("TB").Name & w.ListObjects.Count & L.ListColumns("QTY").Index', 'S: L.ListRows(1).Range.Address & L.ListColumns(2).Range.Address & L.ListColumns(2).DataBodyRange.Address', 'S: L.DataBodyRange.Rows.Count & L.HeaderRowRange.Address & (L.TotalsRowRange Is Nothing) & L.ShowTotals & L.ShowHeaders', 'L.DataBodyRange.Rows(1).Delete', SIZE, 'L.DataBodyRange.Rows("1:2").Delete', SIZE, 'w.Range("B2").Delete xlUp', SIZE, FORMS("A1:C3"), 'E: w.Range("A2:B2").Insert xlDown', SIZE, 'L.ListRows(1).Range.Insert', SIZE, FORMS("A1:C4"))
+# TTbTotal
+TB("TTbTotal", "k1_57", PUT("A5", '"Sum"'), PUT("B5", '"none"'), 'S: Frms(L.TotalsRowRange)', totals=True)
+TB("TTbTotal", "k2_57", PUT("A5", '7'), 'w.Range("B5").ClearContents', 'S: Frms(L.TotalsRowRange)', totals=True)
+TB("TTbTotal", "k3_57", PUTF("A5", '=SUM(TB[Qty])'), PUTF("B5", '=MAX(TB[Qty])'), PUTF("C5", '=SUBTOTAL(109,TB[Twice])'), 'S: Frms(L.TotalsRowRange)', totals=True)
+TB("TTbTotal", "k4_57", 'w.Range("A5:C5").ClearContents', 'S: Frms(L.TotalsRowRange)', 'S: L.ShowTotals', totals=True)
 
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 

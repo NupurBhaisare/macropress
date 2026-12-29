@@ -15,13 +15,18 @@ from ..values import (
     to_long,
     to_str,
 )
+from . import tables
 from .addresses import col_letters, has_relative_reference
 from .constants import MAX_COL, MAX_ROW, PENDING
+from .names import NamesCollection, kept_for, mentions, name_of
 from .protection import BookProtection, Password, check_password
 from .sheet import Sheet
+from .sheets import SheetGroup, SheetsCollection, delete_sheets, move_sheets
 from .shifting import Gone, followed
-from .storage import Cell
+from .storage import Cell, DefinedName
 
+_DIGITS = re.compile(r"\d+")
+_ONE = re.compile(r"(\$?[A-Za-z]+\$?\d+):\1\b")  # a range of one cell
 _PLACED = re.compile(r"(?i)\b(?:ROW|COLUMN)\(")
 _TOTALS = re.compile(r"(?i)\b(?:_xlfn\.)?(?:SUBTOTAL|AGGREGATE)\(")
 
@@ -51,16 +56,18 @@ def _holds_something(cell):
 class FormulaInfo:
     """A formula, parsed, and the cells it reads. ast: None for one that cannot be read (error), or whose text has
     changed since it was parsed; placed: whether it calls ROW or COLUMN; beyond: whether it reads cells that are not
-    those its text names (SUMIF's sum range, a table's column); single: whether it takes the one cell of a range beside
+    those its text names (SUMIF's sum range, a table's column); own_row: the tables it names, where of them it reads
+    cells of its own row only; single: whether it takes the one cell of a range beside
     it, once known."""
 
     __slots__ = ("sheet", "r", "c", "text", "dynamic", "ast", "precedents", "error", "volatile", "placed", "beyond",
-                 "single")  # fmt: skip
+                 "own_row", "single")  # fmt: skip
 
     def __init__(self, sheet, r, c, text, dynamic):
         self.sheet, self.r, self.c, self.text, self.dynamic = sheet, r, c, text, dynamic
         self.ast, self.precedents, self.error, self.volatile = None, None, None, False
         self.placed, self.beyond, self.single = bool(_PLACED.search(text)), False, None
+        self.own_row = None
 
 
 class Readers:
@@ -118,17 +125,22 @@ class Book(VBAObject):
     def __init__(self, name="Book1"):
         self.name = name
         self.sheets = []
+        self.sheets_made = 0  # the number the last sheet added was named with (sheets._next_name)
+        self.sheets_lost = []  # the sheets deleted
         self._gone = None  # rows deleted one after another (Gone) that formulas and names are yet to follow
         self._names = {}  # see names
+        self._kept, self._kept_unsure = set(), None  # Excel's own hidden names, and a formula it is not known for
+        self._shapes = set()  # the formulas looked at for that, without their numbers
         self.named_lambdas = {}  # a defined name's LAMBDA, by the text it refers to, as worked out once
         self.named_formulas = {}  # a defined name's formula, parsed, by its text; None for one that names cells
         self.tables = {}  # lower name -> Table
+        self.tables_held = False  # whether tables make nothing of what is written: see tables.held
         self.date1904 = False
         self.manual = False  # the calculation mode the file was saved in
         self.protection = None  # BookProtection while the workbook is protected
         self.protection_read = None  # the protection the file had, kept as it was if a macro gives it back
         self.seed = b""  # what a new password's salt is made from: the file's own bytes, so a run can be repeated
-        self.moves = []  # cells cut and pasted: (sheet name, rect, sheet name, rect), for the save to check
+        self.moves = []  # cells cut and pasted: (sheet, rect, sheet, rect), for the save to check
         self.shifts = []  # cells put in, taken out (sheet, Shift or Gone, below) or cut (None, a move, False), in order
         self.calc_on_save = True
         self.active = None
@@ -157,13 +169,77 @@ class Book(VBAObject):
 
     @property
     def names(self):
-        """The defined names: lower-case name -> list of (scope: a sheet's name, or None; what it refers to)."""
+        """The defined names: lower-case name -> [DefinedName], one of the workbook's and one for each sheet's own."""
         self.settle()
         return self._names
 
     @names.setter
     def names(self, names):
         self._names = names
+
+    def all_names(self):
+        """Every defined name, in no order."""
+        return [name for named in self._names.values() for name in named]
+
+    def find_name(self, name, scope):
+        """The name of this sheet's own (scope), or with None the workbook's; None where there is none."""
+        return next((n for n in self.names.get(name.lower(), ()) if n.scope is scope), None)
+
+    def as_named(self, text, sheet):
+        """A formula with the defined names in it in the capitals they were given, but for one with LET or LAMBDA,
+        whose own names may be the same."""
+        if not self.names or not mentions(text, self.names) or fx.binds(text):
+            return text
+        out = []
+        for kind, piece in fx.pieces(text):
+            named = (self.find_name(piece, sheet) or self.find_name(piece, None)) if kind == "name" else None
+            out.append(piece if named is None else named.name)
+        return "".join(out)
+
+    def drop_names(self, gone):
+        self._names = {key: kept for key, named in self._names.items() if (kept := [n for n in named if n not in gone])}
+
+    def names_changed(self, *names):
+        """These names are new or gone, or refer to something else than they did: the formulas that read them, one by
+        way of another name too, are read anew, and stale."""
+        self._formulas()
+        found = {name.lower() for name in names}
+        while more := {n.name.lower() for n in self.all_names() if mentions(n.text, found)} - found:
+            found |= more
+        changed = [key for key, info in self.formula_index.items() if mentions(info.text, found)]
+        for key in changed:
+            self._retell(key, self.formula_index[key].text)
+        self._spread([self._stale(key) for key in changed if key not in self.dirty and key not in self.stale])
+        self.sheets_changed()
+
+    def names_of(self, sheet, index=None):
+        coll = NamesCollection(self, sheet)
+        return coll if index is None else coll.item(index)
+
+    def _keep_names(self, sheet, text, dynamic, entered=True):
+        shape = _DIGITS.sub("", text) + "1" * bool(_ONE.search(text))  # one formula filled down a column is one shape
+        if shape not in self._shapes:
+            self._shapes.add(shape)
+            found = kept_for(self, sheet, text, dynamic, entered)
+            if found is None:
+                self._kept_unsure = self._kept_unsure or text
+            else:
+                self._kept |= found
+
+    def kept_names(self):
+        """The hidden names Excel has in the workbook for its formulas, those entered since and those of the file, but
+        for the ones the file has among its names."""
+        self._formulas()
+        for (sheet, _, _), info in self.formula_index.items():
+            self._keep_names(sheet, info.text, info.dynamic, entered=False)
+        if self._kept_unsure:
+            raise VBANotImplemented(
+                f"listing the workbook's names, with those Excel may keep for the formula ={self._kept_unsure}"
+            )
+        return [DefinedName(name, "#NAME?", hidden=True) for name in self._kept if self.find_name(name, None) is None]
+
+    def name_of(self, rng):
+        return name_of(self, rng)
 
     # --- keeping formulas current: Excel's automatic calculation, done when a value is next read ---
     def _formulas(self):
@@ -189,15 +265,17 @@ class Book(VBAObject):
                 raise VBANotImplemented("an array formula entered over several cells")
             info.ast = fx.parse(text)
             nodes = fx.references(info.ast)
-            named = self._precedents(sheet, nodes)
+            named = self._precedents(sheet, nodes, (r, c))
             beyond = fx.unnamed_reads(
-                info.ast, fx.Evaluator(self, sheet, None).rect_of
+                info.ast, fx.Evaluator(self, sheet, None, (r, c)).rect_of
             )  # None: known only as it is worked out
             info.precedents = None if beyond is None else named + beyond
-            info.beyond = bool(beyond) or any(self._of_table(node, sheet) for node in nodes)
+            of_tables = [node for node in nodes if self._of_table(node, sheet)]
+            info.beyond = bool(beyond) or bool(of_tables)
+            info.own_row = None if beyond else self._own_row(of_tables, sheet, r)
             info.volatile = bool(VOLATILE & fx.function_names(info.ast))
         except VBANotImplemented as err:  # not evaluated: it keeps its saved value until a cell it reads changes
-            info.error, info.precedents = str(err), self._named_precedents(sheet, text)
+            info.error, info.precedents = str(err), self._named_precedents(sheet, text, (r, c))
         if {"SUBTOTAL", "AGGREGATE"} & fx.function_names(info.ast) if info.ast else _TOTALS.search(text):
             self._totals.add(key)
         self.formula_index[key] = info
@@ -212,11 +290,18 @@ class Book(VBAObject):
         """Whether a formula's name node is a table's, or a name for one."""
         if node[0] != "name" or "[" in node[1]:
             return node[0] == "name"
-        return node[1].lower() in self.tables or any("[" in ref for _, ref in self.names.get(node[1].lower(), ()))
+        return node[1].lower() in self.tables or any("[" in n.text for n in self.names.get(node[1].lower(), ()))
 
-    def _precedents(self, sheet, nodes):
-        """The rectangles a formula reads, from its ref and name nodes; one that is #REF! or #NAME? reads nothing."""
-        ev = fx.Evaluator(self, sheet, None)  # which names cells, and reads none
+    def _own_row(self, nodes, sheet, r):
+        """The tables a formula in row r names, where it reads no more of them than cells of its own row; or None."""
+        found = [self.tables.get(node[1].split("[")[0].lower()) for node in nodes if "[#This Row]" in node[1]]
+        whole = found and len(found) == len(nodes) and None not in found
+        return found if whole and all(t.sheet is sheet and t.holds_row(r) for t in found) else None
+
+    def _precedents(self, sheet, nodes, cell):
+        """The rectangles the formula of a cell reads, from its ref and name nodes; one that is #REF! or #NAME? reads
+        nothing."""
+        ev = fx.Evaluator(self, sheet, None, cell)  # which names cells, and reads none
         rects = []
         for node in nodes:
             try:
@@ -225,7 +310,7 @@ class Book(VBAObject):
                 pass  # a #REF! or #NAME? reference reads no cells
         return rects
 
-    def _named_precedents(self, sheet, text):
+    def _named_precedents(self, sheet, text, cell):
         """For a formula the evaluator cannot read: the rectangles its text names, or None when it can read cells it
         does not name (through INDIRECT or OFFSET, from another workbook, or a [table column] of its own row)."""
         nodes = []
@@ -235,7 +320,7 @@ class Book(VBAObject):
             elif (kind == "func" and fx.bare_name(piece) in VOLATILE) or (kind is None and piece.startswith("[")):
                 return None
         try:
-            return self._precedents(sheet, nodes)
+            return self._precedents(sheet, nodes, cell)
         except VBANotImplemented:
             return None
 
@@ -304,6 +389,7 @@ class Book(VBAObject):
     def register_formula(self, sheet, r, c, text, dynamic):
         self._formulas()
         info = self._register(sheet, r, c, text, dynamic, dirty=True)
+        self._keep_names(sheet, text, dynamic)
         if info.error and self.app is not None:
             self.app.note("FORMULA-NOT-EVALUATED", f"{sheet.name}!{col_letters(c)}{r}: {info.error}")
         if self._manual():
@@ -547,10 +633,8 @@ class Book(VBAObject):
         the names and the formulas name the cells where they are now, and the formulas that may read something else
         than they did are stale."""
         find = self.find_sheet
-        self._names = {
-            key: [(scope, followed(ref, None, sheet, mover, find)) for scope, ref in refs]
-            for key, refs in self._names.items()
-        }
+        for name, text in [(n, followed(n.text, None, sheet, mover, find)) for n in self.all_names()]:
+            name.text = text
         index, touched, changed = self.formula_index, [], []
         for key, info in index.items():
             s, r, c = key
@@ -573,7 +657,8 @@ class Book(VBAObject):
             text = info.text
             if info.precedents is None or alters or reads != info.precedents:
                 text = followed(text, s, sheet, mover, find)
-            if at != (r, c) or text != info.text or reads != info.precedents or info.beyond:
+            same = at == (r, c) and text == info.text and reads == info.precedents
+            if not same or (info.beyond and not (info.own_row and all(t.holds_row(r) for t in info.own_row))):
                 touched.append((key, info, (s, *at), text, reads))
                 alters = alters or info.placed
             if alters:
@@ -640,7 +725,64 @@ class Book(VBAObject):
                 s.changed = True
                 self._register(s, r, c, text, info.dynamic, dirty=False)
                 self._spread([self._stale((s, r, c))])
-        self._names = {key: [(scope, change(ref)) for scope, ref in refs] for key, refs in self._names.items()}
+        self._rewrite_unseen(change)
+
+    def _rewrite_unseen(self, change):
+        """The same for the defined names, and the formulas tables fill their columns with."""
+        for name in self.all_names():
+            name.text = change(name.text)
+        for table in self.tables.values():
+            table.formulas = [text if text is None else change(text) for text in table.formulas]
+
+    # --- tables (see tables.py) ---
+    def stretch(self, table, change):
+        """A table has more rows with no cell moving (a tables.Stretched): the ranges that ended with its rows go on to
+        their end, and what reads it by its name reads the rest."""
+        self._formulas()
+        for name in self.all_names():
+            text = tables.stretched(name.text, None, table, change, self.find_sheet)
+            if text != name.text:
+                name.text = text
+                self.names_changed(name.name)
+        near = (change.edge, table.c1, change.edge, table.c2)
+        found = self._readers[table.sheet].near(*near) if table.sheet in self._readers else set()
+        found = [
+            key for key in {*found, *self.dirty, *self.stale, *self._always} if self._reads(key, table.sheet, near)
+        ]
+        for key in sorted(found, key=lambda k: (self.sheets.index(k[0]), *k[1:])):
+            info = self.formula_index[key]
+            text = tables.stretched(info.text, key, table, change, self.find_sheet)
+            if text != info.text or info.beyond:
+                self._reread(key, text)
+        tables.stretch_columns(self, table, change)
+
+    def _reads(self, key, sheet, rect):
+        """Whether the formula names a cell of the rectangle, or cells not known."""
+        r1, c1, r2, c2 = rect
+        reads = self.formula_index[key].precedents
+        return reads is None or any(
+            p[0] is sheet and p[1] <= r2 and r1 <= p[3] and p[2] <= c2 and c1 <= p[4] for p in reads
+        )
+
+    def table_changed(self, table):
+        """A table has other columns than it had: the formulas that name it, one by way of a defined name too, are
+        read again."""
+        self._formulas()
+        name = table.name.lower()
+        for named in self.all_names():
+            if name in named.text.lower():
+                self.names_changed(named.name)
+        for key, info in list(self.formula_index.items()):
+            if name in info.text.lower():
+                self._reread(key, info.text)
+
+    def _reread(self, key, text):
+        """A formula's text is `text` now, or what it names is other cells: it is stale where it reads others."""
+        waits, reads = key in self.dirty or key in self.stale, self.formula_index[key].precedents
+        self._retell(key, text)
+        now = self.formula_index[key].precedents
+        if not waits and (now is None or now != reads):
+            self._spread([self._stale(key)])
 
     def formula_cells(self, sheet, r1, c1, r2, c2):
         """The cells of a rectangle as a formula reads them (fx.Array), current: for a worksheet function VBA calls."""
@@ -758,6 +900,64 @@ class Book(VBAObject):
         finally:
             self._spill_writer = None
 
+    # --- sheets added, moved and deleted (see sheets.py) ---
+    def sheets_changed(self):
+        """The workbook has a sheet, or a sheet's name, it did not have: INDIRECT may find cells by it."""
+        if self.formula_index is not None:
+            self._spread([(None, 0, 0, 0, 0)])
+
+    def move_sheets(self, sheets, before, after):
+        move_sheets(self, sheets, before, after)
+        return True
+
+    def delete_sheets(self, sheets):
+        return delete_sheets(self, sheets)
+
+    def group(self, sheets):
+        return SheetGroup(self, sheets)
+
+    def check_loss(self, sheet, going):
+        """Before a sheet is deleted: whether what reads it, on the sheets that stay, is known to become #REF!."""
+        self._formulas()
+        mine = {table.name.lower() for table in self.tables.values() if table.sheet is sheet}
+        texts = [cell.formula for s in self.sheets if s not in going for row in s.rows.values()
+                 for cell in row.values() if cell.formula is not None]  # fmt: skip
+        for text in [*texts, *(n.text for n in self.all_names() if n.scope not in going)]:
+            fx.without_sheet(text, sheet.name)
+            if mine and any(k == "name" and p.partition("[")[0].lower() in mine for k, p in fx.pieces(text)):
+                raise VBANotImplemented(f"deleting the sheet {sheet.name}, whose table ={text} reads")
+
+    def lose_sheet(self, sheet):
+        """The sheet is deleted: its formulas, names and tables go with it, and the formulas and names that read it read
+        #REF! instead: those formulas, and the ones that may have found it by its name, are stale."""
+        self._formulas()
+        for key in list(self._by_sheet.get(sheet, ())):
+            self._unmark(key)
+            self._unregister(key)
+        self.drop_names([name for name in self.all_names() if name.scope is sheet])
+        self.tables = {key: t for key, t in self.tables.items() if t.sheet is not sheet}
+        self._rewrite_unseen(lambda text: fx.without_sheet(text, sheet.name))
+        self.sheets.remove(sheet)
+        self.sheets_lost.append(sheet)
+        changed = []
+        for key, info in list(self.formula_index.items()):
+            text = fx.without_sheet(info.text, sheet.name)
+            if text != info.text or info.precedents is None or any(p[0] is sheet for p in info.precedents):
+                self._retell(key, text)
+                changed.append(key)
+        self._readers.pop(sheet, None)
+        self._by_sheet.pop(sheet, None)
+        self._spread([self._stale(key) for key in changed if key not in self.dirty and key not in self.stale])
+        self.sheets_changed()
+
+    def _retell(self, key, text):
+        """A formula's text is `text` now, or what its names stand for is not what it was: it is read anew."""
+        sheet, r, c = key
+        if text != self.formula_index[key].text:
+            sheet.rows[r][c].formula = text
+            sheet.changed = True
+        self._register(sheet, r, c, text, self.formula_index[key].dynamic, dirty=False)
+
     def find_sheet(self, name):
         key = name.lower()
         for s in self.sheets:
@@ -769,6 +969,8 @@ class Book(VBAObject):
         for s in self.sheets:
             if s.code_name and s.code_name.lower() == code_name.lower():
                 return s
+        if any(s.code_name and s.code_name.lower() == code_name.lower() for s in self.sheets_lost):
+            raise VBANotImplemented(f"{code_name}, the code name of a sheet that was deleted (unverified)")
         return None
 
     def sheet_item(self, index):
@@ -865,7 +1067,6 @@ class Book(VBAObject):
         """The sheet takes a new name, and the formulas and defined names that refer to it take it too, as in Excel."""
         self.settle()
         renamed = {sheet.name.lower(): new}
-        old = sheet.name
         sheet.name = new
         for s in self.sheets:
             for r, row in s.rows.items():
@@ -877,102 +1078,12 @@ class Book(VBAObject):
                             s.changed = True
                             if self.formula_index is not None:  # parsed again: its references name the new sheet
                                 self._register(s, r, c, text, (r, c) in s.spills, dirty=False)
-        self.names = {
-            key: [
-                (new if scope is not None and scope.lower() == old.lower() else scope, fx.rename_sheets(ref, renamed))
-                for scope, ref in refs
-            ]  # fmt: skip
-            for key, refs in self.names.items()
-        }
+        self._rewrite_unseen(lambda text: fx.rename_sheets(text, renamed))
+        self.sheets_changed()
 
     def resolve_name(self, name, sheet):
-        refs = self.names.get(name.lower())
-        if not refs:
-            return None
-        local = [
-            r for scope, r in refs if scope is not None and sheet is not None and scope.lower() == sheet.name.lower()
-        ]
-        glob = [r for scope, r in refs if scope is None]
-        ref = (local or glob or [None])[0]
+        found = self.find_name(name, sheet) or self.find_name(name, None)
+        ref = found.text if found is not None else None
         if ref is not None and has_relative_reference(ref.lstrip("=")):
             raise VBANotImplemented(f"the name {name} = {ref}: a relative reference, read from the cell that uses it")
         return ref
-
-
-class SheetsCollection(VBAObject):
-    vba_type_name = "Sheets"
-
-    def __init__(self, book):
-        self.book = book
-
-    def vba_index(self, args, kwargs):
-        return self.book.sheet_item(args[0])
-
-    def get_item(self, index):
-        return self.book.sheet_item(index)
-
-    def get_count(self):
-        return len(self.book.sheets)
-
-    def vba_iter(self):
-        return list(self.book.sheets)
-
-    def m_select(self, replace=None):
-        self.book.select_sheets(self.book.sheets, replace is None or bool(default_value(replace)))
-
-    def m_add(self, *args, **kwargs):
-        raise VBANotImplemented("Sheets.Add")
-
-
-class SheetGroup(VBAObject):
-    vba_type_name = "Sheets"
-
-    def __init__(self, book, sheets):
-        self.book, self.sheets = book, sheets
-
-    def m_select(self, replace=None):
-        self.book.select_sheets(self.sheets, replace is None or bool(default_value(replace)))
-
-    def get_count(self):
-        return len(self.sheets)
-
-    def vba_index(self, args, kwargs):
-        i = to_long(args[0])
-        if not 1 <= i <= len(self.sheets):
-            raise VBARuntimeError(9, "Subscript out of range")
-        return self.sheets[i - 1]
-
-    def vba_iter(self):
-        return list(self.sheets)
-
-
-class NamesCollection(VBAObject):
-    vba_type_name = "Names"
-
-    def __init__(self, book):
-        self.book = book
-
-    def item(self, index):
-        name = to_str(index)
-        if self.book.resolve_name(name, self.book.active) is None:
-            raise VBARuntimeError(1004, f"Name {name!r} not found")
-        return NameObject(self.book, name)
-
-    def vba_index(self, args, kwargs):
-        return self.item(args[0])
-
-
-class NameObject(VBAObject):
-    vba_type_name = "Name"
-
-    def __init__(self, book, name):
-        self.book, self.name = book, name
-
-    def get_refersto(self):
-        return "=" + fx.display_syntax(self.book.resolve_name(self.name, self.book.active))
-
-    def get_referstorange(self):
-        return self.book.active.get_range(self.name)
-
-    def get_name(self):
-        return self.name

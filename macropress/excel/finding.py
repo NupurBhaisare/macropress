@@ -18,6 +18,7 @@ from decimal import Decimal
 from ..errors import VBANotImplemented, VBARuntimeError
 from ..numfmt import is_date_format, is_time_format
 from ..values import EMPTY, NOTHING, default_value, format_double, to_bool, to_long
+from . import tables
 from .addresses import col_letters
 
 LOOK_IN = {-4123: "formulas", -4163: "values"}  # xlFormulas, xlValues
@@ -277,6 +278,9 @@ def replace(rng, what, replacement, lookat, order, match_case, match_byte, searc
     if len(outcomes) > 1:
         raise VBANotImplemented("Replace leaving out LookAt: what it replaces turns on the setting Excel kept from the "
                                 "last Find or Replace, which a run cannot know")  # fmt: skip
-    for (r, c), after in outcomes.pop():
-        type(rng)(sheet, r, c, r, c).let_formula(after)
+    changes = outcomes.pop()
+    with tables.held(book):
+        for (r, c), after in changes:
+            type(rng)(sheet, r, c, r, c).let_formula(after)
+    tables.replaced(sheet, [at for at, _ in changes])
     return True

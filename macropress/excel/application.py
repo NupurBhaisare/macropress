@@ -8,6 +8,7 @@ from ..values import (
     VBAObject,
     default_value,
     is_numeric_value,
+    to_bool,
     to_date,
     to_long,
     to_str,
@@ -117,6 +118,9 @@ class Application(VBAObject):
     def get_worksheets(self, index=None):
         return self.book.get_worksheets(index)
 
+    def get_names(self, index=None):
+        return self.book.get_names(index)
+
     def get_range(self, cell1, cell2=None):
         return self.book.active.get_range(cell1, cell2)
 
@@ -174,6 +178,9 @@ class Application(VBAObject):
         self.settings["calculation"] = mode
         if mode != -4135:
             self.book.recalc_all()
+
+    def get_autocorrect(self):
+        return AutoCorrect(self)
 
     get_statusbar, let_statusbar = _setting("statusbar")
     get_displaystatusbar, let_displaystatusbar = _setting("displaystatusbar")
@@ -261,6 +268,9 @@ class Globals(VBAObject):
     def get_worksheets(self, index=None):
         return self.app.book.get_worksheets(index)
 
+    def get_names(self, index=None):
+        return self.app.book.names_of(self.sheet, index)
+
     def get_range(self, cell1, cell2=None):
         return self._target().get_range(cell1, cell2)
 
@@ -291,6 +301,28 @@ class Globals(VBAObject):
 
     def m_calculate(self):
         return self.app.m_calculate()
+
+
+class AutoCorrect(VBAObject):
+    """Application.AutoCorrect: whether tables take in what is written beside them, and fill their columns with a
+    formula written in one cell; nothing else of it is modelled."""
+
+    vba_type_name = "AutoCorrect"
+
+    def __init__(self, app):
+        self.settings = app.settings
+
+    def get_autoexpandlistrange(self):
+        return self.settings.get("autoexpandlistrange", True)
+
+    def let_autoexpandlistrange(self, value):
+        self.settings["autoexpandlistrange"] = to_bool(value)
+
+    def get_autofillformulasinlists(self):
+        return self.settings.get("autofillformulasinlists", True)
+
+    def let_autofillformulasinlists(self, value):
+        self.settings["autofillformulasinlists"] = to_bool(value)
 
 
 class WorkbooksCollection(VBAObject):

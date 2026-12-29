@@ -388,7 +388,7 @@
      "2": 1004.0,
      "4": 1004.0,
      "5": "[Out]",
-     "6": "[Integer:477]"
+     "6": "[Integer:664]"
     }
    }
   },
@@ -411,7 +411,7 @@
    }
   },
   {
-   "why": "TypeName of an array. Excel for Mac names a Variant array V() and a Double one D(); VBA on Windows, and MacroPress, Variant() and Double().",
+   "why": "TypeName of an array. Excel for Mac names a Variant array V() and a Double one D(); VBA on Windows, and MacroPress, Variant() and Double(). In the same way it names a String array S() and an array of a class O(), the first letters of String() and Object(), which MacroPress gives as VBA documents them; these two were not recorded on Windows.",
    "tests": {
     "T_ma_values": {
      "2": "[Variant()]",
@@ -579,6 +579,8 @@
   "T_lk_unsorted1": "reading LK!Z1: a formula whose value could not be calculated",
   "T_lk_unsorted8": "reading LK!Z8: a formula whose value could not be calculated",
   "T_m08b": "writing a Currency to a cell formatted as Text",
+  "T_na_number": "a name given the text '7', which Excel may read as a number",
+  "T_na_on_sheet": "reading ShB!C2: a formula whose value could not be calculate",
   "T_nf_array": "NumberFormat set from an array",
   "T_nf_deep1": "reading NX18!C1: a formula whose value could not be calculat",
   "T_nf_deep2": "reading NX18!C2: a formula whose value could not be calculat",

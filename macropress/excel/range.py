@@ -1,6 +1,7 @@
 """Range: reading and writing cells, moving around the sheet, copy and paste, filters and sorting."""
 
 import datetime as dt
+import re
 from decimal import ROUND_HALF_UP, Decimal
 
 from .. import entry, formula as fx, library
@@ -35,7 +36,7 @@ from ..values import (
     to_str,
     typed_number,
 )
-from . import finding, looks, shifting
+from . import finding, looks, shifting, tables
 from .addresses import (
     R1C1Formula,
     area_text,
@@ -55,6 +56,12 @@ from .storage import Cell
 # ---------------------------------------------------------------------------
 
 
+_LINES = {
+    "rows": re.compile(r"\$?(\d+)(?::\$?(\d+))?"),
+    "columns": re.compile(r"\$?([A-Za-z]{1,3})(?::\$?([A-Za-z]{1,3}))?"),
+}
+
+
 def _counting(start, at, period):
     """A line's values going on by 1 a step: `start` at position `at` of a block of `period` cells, repeated."""
     return lambda p: start + (p - at) // period if (p - at) % period == 0 else None
@@ -69,10 +76,11 @@ def _trend(ys):
 
 
 def _check_formula(text):
-    """Excel refuses a formula with a number too large to type (1E+308) as it is entered: error 1004. So too one
-    giving SUMIF and the rest what they cannot take (see formula.check_entry)."""
+    """Excel refuses a formula with a number too large to type (1E+308) as it is entered: error 1004. So too one with a
+    reference to a deleted sheet (#REF!A1), and one giving SUMIF and the rest what they cannot take (see
+    formula.check_entry)."""
     for kind, piece in fx.pieces(text):
-        if kind == "num" and typed_number(piece) is None:
+        if kind == "gone" or (kind == "num" and typed_number(piece) is None):
             raise VBARuntimeError(1004, "Application-defined or object-defined error")
     fx.check_entry(text)
 
@@ -240,6 +248,7 @@ class Range(VBAObject):
             self._guard_contents(areas)
             for r1, c1, r2, c2 in areas:
                 self._write_array(value, r1, c1, r2, c2, plain)
+                tables.written(self.sheet, (r1, c1, r2, c2), "values")
             return
         v, refused, text = default_value(value), False, self._written_as_text()
         for area in areas:
@@ -253,6 +262,7 @@ class Range(VBAObject):
                             self._write(v, r, c, r, c, plain, text)
             else:
                 self._write(v, *area, plain, text)
+                tables.written(self.sheet, area, "values")
         if refused:
             raise VBARuntimeError(1004, "The cell or chart you're trying to change is on a protected sheet")
 
@@ -354,9 +364,26 @@ class Range(VBAObject):
             value, formula, fmt = entry.read(v)
             if formula is not None:
                 _check_formula(formula)
-                formula = self._as_kept(formula, dynamic=False)
+                formula = self._as_kept(formula, False, self._first())
             return (PENDING if formula is not None else value), formula, fmt
         raise VBARuntimeError(13, "Type mismatch")
+
+    def get_listobject(self):
+        """The table the range's first cell is in, or Nothing."""
+        from .listobjects import of_range  # noqa: PLC0415 - listobjects imports this module
+
+        return of_range(self)
+
+    def get_name(self):
+        """The defined name of just these cells, the first in Excel's order; error 1004 where there is none."""
+        return self.sheet.book.name_of(self)
+
+    def let_name(self, value):
+        """Range.Name = "x": the workbook's name x, or with "Sheet!x" that sheet's own, refers to the cells."""
+        try:
+            self.sheet.book.get_names().m_add(to_str(value), self)
+        except VBARuntimeError as err:
+            raise VBANotImplemented(f"Range.Name = {to_str(value)!r}, which Excel does not take") from err
 
     def get_formula(self):
         """A formula as Excel keeps it (see _as_kept), or what a cell with no formula holds, as text: TRUE, #N/A, a
@@ -373,7 +400,7 @@ class Range(VBAObject):
                 text = fx.legacy_view(text)
                 if text is None:
                     raise VBANotImplemented(f"Formula of ={fx.display_syntax(cell.formula)}: where its @ goes")
-            return "=" + text
+            return "=" + self._shown(text)
         v = self.sheet.raw_value(self.r1, self.c1)
         if isinstance(v, bool):
             return "TRUE" if v else "FALSE"
@@ -407,12 +434,11 @@ class Range(VBAObject):
             r1c1_formula = R1C1Formula(text[1:])
 
             def at(r, c):
-                return self._as_kept(r1c1_formula.a1(r, c), dynamic)
+                return self._as_kept(r1c1_formula.a1(r, c), dynamic, (r, c))
         else:
             _check_formula(text[1:])
-            kept = self._as_kept(text[1:], dynamic)
-
             top, left = self._first()
+            kept = self._as_kept(text[1:], dynamic, (top, left))
 
             def at(r, c):
                 return shift_formula(kept, r - top, c - left)
@@ -425,6 +451,7 @@ class Range(VBAObject):
             for r in range(r1, r2 + 1):
                 for c in range(c1, c2 + 1):
                     self.sheet.put(r, c, PENDING, at(r, c), brought, dynamic=dynamic)
+            tables.written(self.sheet, (r1, c1, r2, c2), "formula")
 
     def _format_brought(self, formula):
         """The number format `formula`, as the first cell of the range reads it, brings to the cells it is written to
@@ -461,15 +488,21 @@ class Range(VBAObject):
             text = fx.formula2_view(text, fx.ref_size(self.sheet.book, self.sheet))
             if text is None:
                 raise VBANotImplemented(f"Formula2 of ={fx.display_syntax(cell.formula)}: where Excel puts its @")
-        return "=" + text
+        return "=" + self._shown(text)
 
-    def _as_kept(self, formula, dynamic):
-        """A formula (without its =) as Excel keeps what it is given (see formula.normalized); in one that is not a
-        dynamic array, without the @ it takes as read."""
-        text = fx.normalized(formula, self.sheet.book.find_sheet)
+    def _as_kept(self, formula, dynamic, cell):
+        """A formula (without its =) given to a cell, as Excel keeps it (see formula.normalized), a defined name and a
+        table's written as the workbook has them; in one that is not a dynamic array, without the @ it takes as read."""
+        text = self.sheet.book.as_named(fx.normalized(formula, self.sheet.book.find_sheet), self.sheet)
+        text = tables.entered(self.sheet.book, text, self.sheet, cell)
         if not dynamic and "@" in text:
             text = fx.legacy_view(text) or text
-        return text
+        return text if dynamic else tables.taking_one(self.sheet.book, text, self.sheet)
+
+    def _shown(self, text):
+        """A formula of the range's first cell, as display_syntax gives it, the way a cell of a table shows it."""
+        table = tables.table_at(self.sheet, self.r1, self.c1) if "[" in text else None
+        return text if table is None else fx.within(text, table.name)
 
     def get_formular1c1(self):
         """The formula written R1C1 style, as seen from its cell; for a cell with no formula, what Formula gives. Of
@@ -479,7 +512,7 @@ class Range(VBAObject):
         cell = self.sheet.get_cell(self.r1, self.c1)
         if cell is None or cell.formula is None:
             return self.get_formula()
-        return "=" + formula_to_r1c1(fx.display_syntax(cell.formula), self.r1, self.c1)
+        return "=" + formula_to_r1c1(self._shown(fx.display_syntax(cell.formula)), self.r1, self.c1)
 
     def get_formula2r1c1(self):
         if (self.r1, self.c1) != (self.r2, self.c2):
@@ -589,14 +622,15 @@ class Range(VBAObject):
 
     def vba_index(self, args, kwargs):
         if self.view == "rows" and len(args) == 1:  # still a row: Range("A1:B3").Rows(2).Count is 1
-            r = self.r1 + to_long(args[0]) - 1
-            return Range(self.sheet, r, self.c1, r, self.c2, view="rows")
+            lo, hi = lines_within(args[0], "rows")
+            return Range(self.sheet, self.r1 + lo - 1, self.c1, self.r1 + hi - 1, self.c2, view="rows")
         if self.view == "columns" and len(args) == 1:
-            c = self.c1 + to_long(args[0]) - 1
-            return Range(self.sheet, self.r1, c, self.r2, c, view="columns")
+            lo, hi = lines_within(args[0], "columns")
+            return Range(self.sheet, self.r1, self.c1 + lo - 1, self.r2, self.c1 + hi - 1, view="columns")
         return self.get_cells(*args)
 
-    get_item = get_cells
+    def get_item(self, rowindex, columnindex=None):
+        return self.vba_index([rowindex] if columnindex is None else [rowindex, columnindex], {})
 
     def vba_iter(self):
         """For Each: the cells (or the rows, or the columns) by their number in the range as it then is, areas in
@@ -783,6 +817,7 @@ class Range(VBAObject):
         for s in targets:
             for area in areas:  # on a protected sheet Clear leaves unlocked cells' formats as they are
                 s.clear_rect(*area, formats=formats and not s.protects())
+                tables.written(s, area, "clear")
         return True
 
     def m_delete(self, shift=None):
@@ -957,10 +992,7 @@ class Range(VBAObject):
                         text = moved_references(cell.formula, sheet, sheet, cut, dest, by_name)
                         if text != cell.formula:
                             changed.append((sheet, r, c, text))
-        names = {
-            key: [(scope, self._moved_name(ref, cut, dest, by_name)) for scope, ref in refs]
-            for key, refs in book.names.items()
-        }
+        names = [(name, self._moved_name(name.text, cut, dest, by_name)) for name in book.all_names()]
         if (r1, r2) == (1, MAX_ROW):  # whole columns take their widths with them, and leave the sheet's (recorded)
             widths = {c: src.own_widths.get(c) for c in range(c1, c2 + 1)}
             src.set_widths(dict.fromkeys(widths))
@@ -975,14 +1007,17 @@ class Range(VBAObject):
             sheet.rows[r][c].formula = text
             sheet.changed = True
             book.register_formula(sheet, r, c, text, False)
-        book.names = names
+        for name, text in names:
+            name.text = text
         cut_rect = self.rect
-        book.note_move((src.name, cut_rect, dst.name, landed))
+        book.note_move((src, cut_rect, dst, landed))
         for sheet in {src, dst}:
             sheet.log.append(shifting.CutMoved(src, cut_rect, dst, landed))
         self.app.note("CUT-MOVES-REFERENCES", f"{src.name}!{area_text(*cut_rect)} to {dst.name}!{area_text(*landed)}")
         dst.changed = True
         book.cells_changed(dst, *landed)
+        tables.follow_cut(book, cut, dest)
+        tables.written(dst, landed, "paste")
 
     @staticmethod
     def _refuse_move(src, s_rect, dst, landed, whole):
@@ -999,7 +1034,7 @@ class Range(VBAObject):
             if any(_overlaps(rect, area) for area in (*sheet.spills.values(), *sheet.array_cells.values())):
                 raise VBANotImplemented("cutting part of a dynamic array or array formula, or onto one")
             for t in sheet.book.tables.values():
-                if t.sheet.lower() == sheet.name.lower() and _overlaps(rect, (t.r1, t.c1, t.r2, t.c2)):
+                if t.sheet is sheet and _overlaps(rect, (t.r1, t.c1, t.r2, t.c2)):
                     raise VBANotImplemented("cutting cells of a table, or onto them")
             if whole and (
                 any(rect[0] <= r <= rect[2] for r in (*sheet.hidden_rows, *sheet.row_formats))
@@ -1201,6 +1236,8 @@ class Range(VBAObject):
         if select and dest is dest.book.active:
             dest.sel = [area]
             dest.active_cell = (r1, c1)
+        if select and what != "formats":  # a fill says so itself, once it is whole
+            tables.written(dest, area, "paste")
 
     # --- filling ---
     def _fill(self, step_r, step_c):
@@ -1233,6 +1270,9 @@ class Range(VBAObject):
         area = (r1, c1, r2, c2)
         rows = [r for a in Range(self.sheet, *area)._written_areas() for r in range(a[0], a[2] + 1)]
         self._paste(clip, "all", True, area=area, anchor=source[:2], rows=rows, select=False)
+        tables.written(
+            self.sheet, (min(r1, source[0]), min(c1, source[1]), max(r2, source[2]), max(c2, source[3])), "fill"
+        )
         return True
 
     def m_filldown(self):
@@ -1288,6 +1328,8 @@ class Range(VBAObject):
             sheet.put(r, c, value)
         if series:
             self.app.note("AUTOFILL-SERIES")
+        if what != "formats":
+            tables.written(sheet, dest.rect, "fill")
         return True
 
     def _series(self, down, kind, area):
@@ -1360,12 +1402,15 @@ class Range(VBAObject):
     ):
         sheet = self.sheet
         sheet.guard("filter")
+        table = next((t for t in tables.tables_on(sheet) if overlap(self.rect, t.rect)), None)
+        if table is not None:
+            raise VBANotImplemented(f"Range.AutoFilter on cells of table {table.name}, which has a filter of its own")
         af = sheet.autofilter
         if field is None and criteria1 is None and operator is None and criteria2 is None:
             if af is not None:
                 sheet.remove_autofilter()
             else:
-                sheet.autofilter = AutoFilterState(*self._filter_area())
+                sheet.autofilter, sheet.filtered = AutoFilterState(*self._filter_area()), True
                 sheet.changed = True
             return True
         new = af is None
@@ -1385,7 +1430,7 @@ class Range(VBAObject):
         if not 1 <= f <= af.c2 - af.c1 + 1:  # refused before the sheet is given a filter
             raise VBARuntimeError(1004, "AutoFilter method of Range class failed")
         criterion = None if criteria1 is None and operator is None else self._criterion(criteria1, operator, criteria2)
-        sheet.autofilter = af
+        sheet.autofilter, sheet.filtered = af, True
         if criterion is None:
             af.criteria.pop(f, None)
         else:
@@ -1477,6 +1522,21 @@ class Range(VBAObject):
 # ---------------------------------------------------------------------------
 # Ranges of several areas, and SpecialCells
 # ---------------------------------------------------------------------------
+
+
+def lines_within(index, view):
+    """The first and last of a range's rows, or columns, that Rows(2), Rows("1:2") or Columns("A:B") of it names,
+    counted in the range."""
+    v = default_value(index)
+    if not isinstance(v, str):
+        return to_long(v), to_long(v)
+    m = _LINES[view].fullmatch(v.strip())
+    if m is None:
+        if view == "rows" and any(ch.isdigit() for ch in v):
+            raise VBANotImplemented(f"Rows({v!r})")
+        raise VBARuntimeError(1004, "Application-defined or object-defined error")  # recorded
+    found = [int(end) if view == "rows" else col_num(end) for end in m.groups() if end]
+    return min(found), max(found)
 
 
 def several(sheet, areas, view="cells"):
@@ -1589,7 +1649,7 @@ class MultiAreaRange(Range):
             return MultiAreaRange(self.sheet, self.areas)
         return self._part(self.areas[0], "cells").get_cells(rowindex, columnindex)
 
-    get_item = get_cells
+    get_item = Range.get_item
 
     def vba_index(self, args, kwargs):
         return self._first().vba_index(args, kwargs)

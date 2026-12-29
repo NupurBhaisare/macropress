@@ -12,6 +12,7 @@ from bisect import bisect_left, bisect_right, insort
 from .. import formula as fx
 from ..errors import VBANotImplemented, VBARuntimeError
 from ..values import default_value, is_numeric_value, to_long
+from . import tables
 from .addresses import _pieces, col_letters, parse_area
 from .areas import overlap
 from .constants import MAX_COL, MAX_ROW
@@ -272,7 +273,7 @@ def _fixed(area, mover, text):
 
 def _followed_area(area, mover):
     rect = parse_area(fx.area_in_order(area))
-    now = mover.moved(rect)
+    now = mover.moved(rect) if ":" in area else getattr(mover, "one", mover.moved)(rect)
     if now == rect:
         return area
     if now is None:
@@ -353,7 +354,8 @@ def _start(rng, shift, deleted):
                 break
             if overlap(a, b):
                 raise VBARuntimeError(1004, _REFUSED)
-    down = _direction(sheet, areas, shift, deleted)
+    table = _in_table(sheet, areas, shift, deleted)
+    areas, down = table or (areas, _direction(sheet, areas, shift, deleted))
     if sheet.protects():
         lines = "rows" if all(map(_is_rows, areas)) else "columns" if all(map(_is_columns, areas)) else None
         allowed = lines and f"allow{'deleting' if deleted else 'inserting'}{lines}" in sheet.protection.allow
@@ -374,7 +376,7 @@ def delete(rng, shift=None):
         clip.unsure = True  # Excel may end the copy here, which has not been tried: a paste from it stops the run
     if down and sheet.in_filter_mode():
         areas = _shown_rows(sheet, areas)
-    if down and all(map(_is_rows, areas)):
+    if down:
         areas = _table_rows_kept(sheet, areas)
     _shift_all(sheet, [Shift(a, True, down) for a in areas])
     if (1, 1, MAX_ROW, MAX_COL) in areas:  # its columns are shown again, and keep the formats they had whole (recorded)
@@ -432,6 +434,10 @@ def _shift_all(sheet, shifts):
                 raise VBANotImplemented("inserting or deleting several areas, one of which stops another") from err
             raise
         plan.carry_out()
+        for table in plan.grown:
+            if shift.lo == table.first:  # what names all of its rows names the new ones too
+                tables.stretch(table, "first", table.last - shift.size)
+            tables.fill_rows(table, shift.lo, shift.hi)
 
 
 # ---------------------------------------------------------------------------
@@ -439,8 +445,50 @@ def _shift_all(sheet, shifts):
 # ---------------------------------------------------------------------------
 
 
-def _tables(sheet):
-    return [t for t in sheet.book.tables.values() if t.sheet.lower() == sheet.name.lower()]
+def _in_table(sheet, areas, shift, deleted):
+    """What Insert or Delete of cells in a table takes, and which way cells move: (areas, whether down). Cells of some
+    of its columns go with the rest of their row, or of their column; Excel refuses the rest, or is not followed there
+    (recorded). None where the range is in no table."""
+    rects = [a for a in areas if not (_is_rows(a) or _is_columns(a))]
+    met = [(a, t) for t in tables.tables_on(sheet) for a in rects if overlap(a, t.rect)]
+    if not met:
+        return None
+    if len(areas) > 1 or len(met) > 1:
+        raise VBANotImplemented("inserting or deleting cells of several areas, some of them in a table (unverified)")
+    (r1, c1, r2, c2), t = met[0]
+    what = f"{'deleting' if deleted else 'inserting'} these cells of table {t.name} (unverified)"
+    asked = None if shift is None else _direction(sheet, areas, shift, deleted)
+    exact, within = (c1, c2) == (t.c1, t.c2), t.c1 <= c1 and c2 <= t.c2
+    if r1 <= t.r1 and t.header_rows:  # its header is among them
+        if not deleted and within and asked is not False:
+            if exact and asked:
+                return areas, True  # the table moves down
+            raise VBANotImplemented(what)
+        if deleted and r1 == t.r1 and exact and asked is not False:
+            if r2 < t.r2:
+                raise VBARuntimeError(1004, _REFUSED)
+            if r2 == t.r2 and asked:
+                return areas, True  # all of the table goes
+        raise VBANotImplemented(what)
+    if t.totals_rows and r2 >= t.r2:
+        raise VBANotImplemented(what)
+    if not within:
+        if deleted and asked is not False and c1 == t.c1:
+            raise VBARuntimeError(1004, _REFUSED)
+        raise VBANotImplemented(what)
+    if asked is False:
+        if deleted and r2 <= t.last:
+            return [(t.r1, c1, t.r2, c2)], False
+        raise VBANotImplemented(what)
+    if asked and not (deleted or exact) and r2 <= t.last:
+        raise VBARuntimeError(1004, _REFUSED)
+    if t.blank and not deleted:
+        raise VBANotImplemented(what)
+    if exact and (deleted or r1 <= t.last):
+        return areas, True
+    if r2 > t.last or (asked is None and (r1, c1) != (r2, c2)):
+        raise VBANotImplemented(what)
+    return [(r1, t.c1, r2, t.c2)], True
 
 
 def _table_rows_kept(sheet, areas):
@@ -448,14 +496,15 @@ def _table_rows_kept(sheet, areas):
     the rest go (recorded). Returns the areas left to delete."""
     out = []
     for r1, c1, r2, c2 in areas:
-        emptied = [t for t in _tables(sheet)
-                   if t.header_rows and t.r1 < r1 <= t.r1 + t.header_rows and r2 >= t.r2 - t.totals_rows]  # fmt: skip
+        emptied = [t for t in tables.tables_on(sheet) if t.header_rows and t.r1 < r1 <= t.first and r2 >= t.last
+                   and (c1, c2) in ((1, MAX_COL), (t.c1, t.c2))]  # fmt: skip
         if emptied:
-            others = [t for t in _tables(sheet) if t is not emptied[0] and t.r1 <= r2 and r1 <= t.r2]
+            others = [t for t in tables.tables_on(sheet) if t is not emptied[0] and t.r1 <= r2 and r1 <= t.r2
+                      and t.c1 <= c2 and c1 <= t.c2]  # fmt: skip
             if others or emptied[0].totals_rows or len(areas) > 1:
                 raise VBANotImplemented("deleting all of a table's rows with its total row, or with another table's")
             _Plan(sheet, Shift((r1, c1, r2, c2), True, True), emptied[0])
-            sheet.clear_rect(r1, emptied[0].c1, r1, emptied[0].c2)
+            _empty(emptied[0])
             if r1 == r2:
                 continue
             r1 += 1
@@ -463,17 +512,62 @@ def _table_rows_kept(sheet, areas):
     return out
 
 
-def _table_now(sheet, table, shift):
-    """What becomes of a table: (its range, its columns' names), or None when all of it goes. Excel is not followed
-    everywhere: what it does with cells put in or taken out of part of a table, with a calculated column or with a new
-    column, stops the run."""
-    rect = (table.r1, table.c1, table.r2, table.c2)
+def _empty(table):
+    """The table has no rows: the first is left it, blank."""
+    table.sheet.clear_rect(table.first, table.c1, table.first, table.c2)
+    table.blank, table.bare = True, set()
+
+
+def _check_rows(table, end):
+    """Error 1004 for a row put in or taken out of a table on a protected sheet, or one whose filter hides rows, but
+    at its end (recorded)."""
+    sheet = table.sheet
+    if sheet.protects() or (table.filtered and not end):
+        raise VBARuntimeError(1004, _REFUSED)
+    if sheet.in_filter_mode():
+        raise VBANotImplemented(f"rows put in or taken out of table {table.name}, on a filtered sheet (unverified)")
+    if not table.header_rows:
+        raise VBANotImplemented(f"rows put in or taken out of table {table.name}, which has no header row")
+    if sheet.book.app is not None and sheet.book.app.clipboard is not None and not table.blank:
+        raise VBANotImplemented("rows put in or taken out of a table while cells are copied or cut (unverified)")
+
+
+def add_row(table, at, count):
+    """ListRows.Add: a row before the one at that place, from 0, or at the end. The cells below move down, in the
+    table's columns alone; what names all of its rows names the new one too (recorded)."""
+    _check_rows(table, at == count)
+    sheet, r, was = table.sheet, table.first + at, table.last
+    if table.blank:
+        table.blank = False
+        tables.stretch(table, "used", was)
+    else:
+        _Plan(sheet, Shift((r, table.c1, r, table.c2), False, True), adding=table).carry_out()
+        if at in (0, count):
+            tables.stretch(table, "more" if at else "first", was, put=at > 0)
+    tables.fill_rows(table, r, r)
+
+
+def delete_row(table, r):
+    """ListRow.Delete: the row goes, and the cells below move up, in the table's columns alone (recorded)."""
+    _check_rows(table, False)
+    if table.first < table.last:
+        _Plan(table.sheet, Shift((r, table.c1, r, table.c2), True, True)).carry_out()
+    elif table.totals_rows:
+        raise VBANotImplemented(f"deleting the last row of table {table.name}, which has a total row (unverified)")
+    else:
+        _empty(table)
+
+
+def _table_now(table, shift):
+    """What becomes of a table: (its range, the places of the columns it keeps), or None when all of it goes. Error
+    1004 where part of it would move without the rest; a filtered one and a new column stop the run."""
+    rect, every = table.rect, list(range(len(table.columns)))
     if not shift.reaches(rect):
-        return rect, table.columns
+        return rect, every
     if table.filtered:
         raise VBANotImplemented(f"inserting or deleting cells of a sheet whose table {table.name} is filtered")
-    if not shift.whole:
-        raise VBANotImplemented(f"inserting or deleting cells, not whole rows or columns, that move table {table.name}")
+    if not shift.covers(rect):
+        raise VBARuntimeError(1004, _REFUSED)
     now = shift.moved(rect)
     if now is None:
         return None
@@ -482,13 +576,12 @@ def _table_now(sheet, table, shift):
             raise VBARuntimeError(1004, _REFUSED)  # its header row goes and the table does not (recorded)
         if shift.deleted and table.totals_rows and shift.lo <= table.r2 <= shift.hi:
             raise VBANotImplemented(f"deleting the total row of table {table.name}")
-        if not shift.deleted and table.r1 < shift.lo and table.calculated:
-            raise VBANotImplemented(f"inserting rows in table {table.name}, which has a calculated column")
-        return now, table.columns
+        if not shift.deleted and table.blank and table.r1 < shift.lo <= table.r2:
+            raise VBANotImplemented(f"inserting rows in table {table.name}, which has none (unverified)")
+        return now, every
     if not shift.deleted and table.c1 < shift.lo:
         raise VBANotImplemented(f"inserting a column in table {table.name} (Excel names it)")
-    kept = [name for i, name in enumerate(table.columns) if shift.cell(1, table.c1 + i) is not None]
-    return now, kept
+    return now, [i for i in every if shift.cell(rect[0], table.c1 + i) is not None]
 
 
 def _without_columns(text, table, gone):
@@ -580,13 +673,18 @@ def band_after(shift, source, held, formatted, style_at, blank):
 class _Plan:
     """One change to a sheet: all that Excel refuses, or that is not modelled, is met here, before anything moves."""
 
-    def __init__(self, sheet, shift, emptying=None):
-        self.sheet, self.shift, self.book = sheet, shift, sheet.book
+    def __init__(self, sheet, shift, emptying=None, adding=None):
+        self.sheet, self.shift, self.book, self.adding = sheet, shift, sheet.book, adding
+        self.grown = []  # tables with new rows among theirs, whose columns' formulas those want
         if not shift.deleted:
             self._check_edge()
         self._check_arrays()
         self.merged = self._merged_now()
-        self.tables = [] if emptying is not None else [(t, _table_now(sheet, t, shift)) for t in _tables(sheet)]
+        self.tables = [(t, _table_now(t, shift)) for t in tables.tables_on(sheet) if t is not adding]
+        self.tables = [] if emptying is not None else self.tables
+        if adding is not None:
+            every = list(range(len(adding.columns)))
+            self.tables.append((adding, ((adding.r1, adding.c1, adding.r2 + 1, adding.c2), every)))
         self.below = self._looks_below()
         self._check_table_formulas()
         self.filter, self.refilter = self._filter_now()
@@ -629,13 +727,13 @@ class _Plan:
     def _looks_below(self):
         """Whether new cells look as those after them. A row put in right under a table's header does (recorded)."""
         shift = self.shift
-        if shift.deleted or not shift.down or shift.below:
+        if shift.deleted or not shift.down or shift.below or self.adding is not None:
             return shift.below
         under = [
-            t for t in _tables(self.sheet) if t.header_rows and shift.lo == t.r1 + t.header_rows and shift.lo <= t.r2
+            t for t in tables.tables_on(self.sheet) if t.header_rows and shift.lo == t.first and shift.reaches(t.rect)
         ]
-        if not under:
-            return False
+        if not under or not shift.whole:
+            return bool(under)
         for r in (shift.lo - 1, shift.lo):
             beyond = [c for c in (*self.sheet.rows.get(r, ()), *self.sheet.styled.get(r, ()))
                       if not under[0].c1 <= c <= under[0].c2]  # fmt: skip
@@ -650,7 +748,7 @@ class _Plan:
         lost = {table.name.lower(): table.name for table, now in self.tables if now is None}
         if not lost:
             return
-        texts = [ref for refs in self.book.names.values() for _, ref in refs]
+        texts = [name.text for name in self.book.all_names()]
         for s in self.book.sheets:
             for r, row in s.rows.items():
                 for c, cell in row.items():
@@ -685,7 +783,7 @@ class _Plan:
         if sheet.autofilter is not None and self.filter is None:
             sheet.remove_autofilter()  # it goes, and the rows it hid are shown
         for table, now in self.tables:  # before anything moves: formulas that read a column that goes
-            gone = {name.lower() for name in table.columns} - {name.lower() for name in now[1]} if now else ()
+            gone = {name.lower() for i, name in enumerate(table.columns) if i not in now[1]} if now else ()
             if gone:
                 book.rewrite(lambda text, t=table, g=gone: _without_columns(text, t, g))
         together = book.start_gone(sheet, shift)  # rows deleted one after another: the formulas are rewritten once
@@ -770,8 +868,20 @@ class _Plan:
         for table, now in self.tables:
             if now is None:
                 del self.book.tables[table.name.lower()]
-            else:
-                (table.r1, table.c1, table.r2, table.c2), table.columns = now
+                continue
+            (r1, c1, r2, c2), kept = now
+            top, first, last = table.r1, table.first, table.last
+            at = {self.shift.cell(r, table.c1) for r in table.bare}
+            if len(kept) < len(table.columns):
+                table.keep_columns(kept)
+            table.r1, table.c1, table.r2, table.c2 = r1, c1, r2, c2
+            table.bare = {cell[0] for cell in at if cell is not None}
+            tables.follow_formulas(table, self.sheet, self.shift, first)
+            if r1 == top and table.last > last and table is not self.adding:
+                self.grown.append(table)
+        for table in self.book.tables.values():
+            if table.sheet is not self.sheet:
+                tables.follow_formulas(table, self.sheet, self.shift, table.first)
 
     def _follow_looks(self):
         """What statements passed over (--skip-appearance) left: it moves with whole rows and columns; where a cell

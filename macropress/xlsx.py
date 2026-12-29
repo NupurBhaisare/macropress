@@ -16,6 +16,7 @@ from .excel import (
     Book,
     BoolCriterion,
     Cell,
+    DefinedName,
     OpCriterion,
     Sheet,
     Table,
@@ -42,6 +43,9 @@ CUSTOM_OPS = {
     "greaterThanOrEqual": ">=",
     "greaterThan": ">",
 }
+
+
+FILTER_NAME = "_xlnm._FilterDatabase"  # the hidden name Excel keeps for a sheet's filter
 
 
 def _ln(tag):
@@ -126,16 +130,22 @@ def read_workbook(path, pkg=None):
     for s in wb.iter(NS + "sheet"):
         part = rels.get(s.get(REL_NS + "id"))
         sheet = Sheet(book, s.get("name"), state=s.get("state", "visible"))
+        sheet.read = len(book.sheets)
         book.sheets.append(sheet)
         sheet_parts.append((sheet, part))
     uncalculated = False
     for sheet, part in sheet_parts:
         if part and part in pkg.names:
             uncalculated |= _read_sheet(pkg, part, sheet, sst, formats, book)
+    read = 0
     for dn in wb.iter(NS + "definedName"):
         local = dn.get("localSheetId")
-        scope = book.sheets[int(local)].name if local is not None else None
-        book.names.setdefault(dn.get("name").lower(), []).append((scope, (dn.text or "").strip()))
+        scope = book.sheets[int(local)] if local is not None else None
+        name = DefinedName(dn.get("name"), (dn.text or "").strip(), scope, dn.get("hidden") in ("1", "true"))
+        if name.name != FILTER_NAME:  # which the saved copy has as the filters are (writer.py)
+            name.read, read = read, read + 1
+        name.comment = dn.get("comment") or ""
+        book.names.setdefault(name.name.lower(), []).append(name)
     view = wb.find(f"{NS}bookViews/{NS}workbookView")
     tab = int(view.get("activeTab", 0)) if view is not None else 0
     book.active = book.sheets[tab] if tab < len(book.sheets) else book.sheets[0]
@@ -321,7 +331,7 @@ def _read_sheet(pkg, part, sheet, sst, formats, book):
             sheet.merged.append(area)
     af = root.find(NS + "autoFilter")
     if af is not None:
-        sheet.autofilter = _autofilter(af)
+        sheet.autofilter, sheet.filtered = _autofilter(af), True
     in_filter = sheet.autofilter is not None and sheet.autofilter.criteria
     for r in sheet.hidden_rows:
         inside = in_filter and sheet.autofilter.r1 < r <= sheet.autofilter.r2
@@ -329,8 +339,9 @@ def _read_sheet(pkg, part, sheet, sst, formats, book):
             sheet.manual_hidden.add(r)
     for _, rtype, target in pkg.rels(part):
         if rtype == "table" and target in pkg.names:
-            tbl = _table(pkg.xml(target), sheet.name)
+            tbl = _table(pkg.xml(target), sheet)
             if tbl is not None:
+                tbl.part = target
                 book.tables[tbl.name.lower()] = tbl
     return uncalculated
 
@@ -368,21 +379,32 @@ def _autofilter(el):
     return state
 
 
-def _table(root, sheet_name):
+CONTROL = re.compile(r"_x([0-9A-Fa-f]{4})_")  # how a table's part writes a line break in a column's name
+
+
+def _table(root, sheet):
     area = parse_area(root.get("ref", ""))
     if area is None:
         return None
-    columns = [tc.get("name") for tc in root.iter(NS + "tableColumn")]
+    columns = [CONTROL.sub(lambda m: chr(int(m[1], 16)), tc.get("name")) for tc in root.iter(NS + "tableColumn")]
     table = Table(
         root.get("displayName") or root.get("name"),
-        sheet_name,
+        sheet,
         *area,
         columns,
         int(root.get("headerRowCount", 1)),
         int(root.get("totalsRowCount", 0)),
     )
     table.filtered = root.find(f"{NS}autoFilter/{NS}filterColumn") is not None
-    table.calculated = next(root.iter(NS + "calculatedColumnFormula"), None) is not None
+    table.blank = root.get("insertRow") in ("1", "true")
+    table.buttons = root.find(NS + "autoFilter") is not None
+    for i, column in enumerate(root.iter(NS + "tableColumn")):
+        table.marks[i].id = int(column.get("id"))
+        filled = column.find(NS + "calculatedColumnFormula")
+        if filled is not None:
+            table.formulas[i] = filled.text
+            if filled.get("array") in ("1", "true"):
+                table.unsure[i] = f"its column {columns[i]} holds an array formula"
     return table
 
 

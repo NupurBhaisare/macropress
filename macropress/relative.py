@@ -9,7 +9,7 @@ from bisect import bisect_right
 
 from . import formula as fx
 from .errors import VBANotImplemented
-from .excel.addresses import _pieces, col_letters, col_num, parse_area
+from .excel.addresses import _pieces, col_letters, col_num, parse_area, shift_formula
 from .excel.constants import MAX_COL, MAX_ROW
 from .excel.shifting import followed
 
@@ -118,8 +118,8 @@ def split(areas, formulas, own, sheet, mover, below=False, find=None, extend=Tru
     """What becomes of a range and the formulas read from its cells when cells of `sheet` move: {the formulas' keys:
     [rectangles]}, one entry for each set of cells whose formulas read alike. The range is one of `own`; its cells move
     if that is `sheet`, and it takes in cells put in that look as one of its own (recorded), unless extend is False.
-    keeps: whether a formula that reads no cell but its own, and those with a $, stays on cells that others to the right
-    of them take the place of, as a rule's does (recorded)."""
+    keeps: whether a formula that reads no cell but its own, and those with a $, stays on cells at the range's end that
+    others move into, as a rule's does: from the right, or from below where they are some of its columns (recorded)."""
     top = min(a[0] for a in areas), min(a[1] for a in areas)
     read = [Formula(text, *top, own, find) for text in formulas]
     moves, out = own is sheet, {}
@@ -171,10 +171,17 @@ def split(areas, formulas, own, sheet, mover, below=False, find=None, extend=Tru
                 if now is None:
                     raise VBANotImplemented("saving a rule for whole rows or columns after their last cells went")
                 add(key(cell, now), b - gone + 1, o1, b, o2)
-    if keeps and moves and mover.deleted and not mover.whole and not mover.down and all(_reads_own(f) for f in read):
-        r1, c1, r2, c2 = mover.area
-        held = [(max(a[0], r1), max(a[1], c1), min(a[2], r2), min(a[3], c2)) for a in areas]
-        held = [rect for rect in held if rect[0] <= rect[2] and rect[1] <= rect[3]]
+    if keeps and moves and mover.deleted and not mover.whole and all(_reads_own(f) for f in read):
+        held = []
+        for area in areas:
+            a, first, b, last = turn(mover, area)
+            o1, o2 = max(first, mover.first), min(last, mover.last)
+            if (
+                mover.lo <= b <= mover.hi
+                and o1 <= o2
+                and (not mover.down or (a < mover.lo and (o1, o2) != (first, last)))
+            ):
+                held.append(turn(mover, (max(a, mover.lo), o1, b, o2)))
         if held and not out:
             raise VBANotImplemented(
                 "saving a rule all of whose cells were deleted, with others moved left in their place"
@@ -184,6 +191,78 @@ def split(areas, formulas, own, sheet, mover, below=False, find=None, extend=Tru
     if len(out) > 1 and any(_reads_left(f) for f in read):  # Excel gives some of the cells the formula of others
         raise VBANotImplemented("saving a rule that reads a cell to its left and that the change splits")
     return {what: joined(rects) for what, rects in out.items()}
+
+
+def stretched_rule(text, was, areas, own, sheet, change, find, kind):
+    """A rule's formula once a table of `sheet` has other rows of data (excel/tables.py, Stretched). was: the top left
+    cell it was written for; areas: the rule's cells now. kind: "format", a conditional format; "list", a list to pick
+    from on the table's own sheet, which follows as one; "check", any other validation, where a range does not go on
+    with the table's rows.
+
+    Excel compares a range with the table's rows as it keeps it: what has no $ as so far from the rule's first cell,
+    counted from A1. So $B$2:$B$4 goes on, and in a rule for B2:B4 $B2:$B4 does not (all recorded)."""
+    followed(text, own, object(), None, find)  # refuses a range of sheets
+    at = min(a[0] for a in areas), min(a[1] for a in areas)
+    if at != was:
+        text = shift_formula(text, at[0] - was[0], at[1] - was[1])
+    out, before = [], ""
+    for sort, piece in _pieces(text):
+        new = piece
+        if sort in fx.REFERENCE_KINDS and not before.startswith("["):
+            name, area = fx.ref_parts(piece)
+            if (own if name is None else find(name)) is sheet:
+                ends = [fx.END.fullmatch(end).groups() for end in fx.area_in_order(area).split(":")]
+                if all(col and row for _, col, _, row in ends):  # whole rows and columns stay
+                    follow = _used if change.rows == "used" else _went_on
+                    new = piece[: len(piece) - len(area)] + follow(area, ends, at, areas, own is sheet, change, kind)
+        out.append(new)
+        before = piece
+    return "".join(out)
+
+
+def _went_on(area, ends, at, areas, here, change, kind):
+    if kind == "check" or len(ends) < 2:
+        return area
+    seen = []
+    for cabs, col, rabs, row in ends:
+        seen.append(int(row) if rabs else (int(row) - at[0]) % MAX_ROW + 1)
+        seen.append(col_num(col) if cabs else (col_num(col) - at[1]) % MAX_COL + 1)
+    now = change.moved(tuple(seen))
+    rows = [int(end[3]) + now[i] - seen[i] for end, i in zip(ends, (0, 2), strict=True)]
+    return ":".join(f"{a or ''}{col}{b or ''}{row}" for (a, col, b, _), row in zip(ends, rows, strict=True))
+
+
+def _used(area, ends, at, areas, here, change, kind):
+    """The blank row of an emptied table was given to a new row."""
+    rect = parse_area(fx.area_in_order(area))
+    inside = here and all(change.c1 <= a[1] and a[3] <= change.c2 for a in areas)
+    loose = [int(row) for _, _, rabs, row in ends if not rabs]
+    if inside and loose:
+        wide = 0 if all(end[0] for end in ends) else max(a[3] for a in areas) - at[1]
+        if rect[1] < change.c1 or rect[3] + wide > change.c2:
+            raise VBANotImplemented(f"saving a rule for rows of a table that were all deleted, which reads {area}")
+        if set(loose) == {at[0]} and (len(loose) == len(ends) or (ends[0][2] and rect[0] < change.first)):
+            return area  # the rule's own row
+        raise VBANotImplemented(f"saving a rule for rows of a table that were all deleted, which reads {area}")
+    tall = max(a[2] for a in areas) - at[0] if loose else 0
+    wide = max(a[3] for a in areas) - at[1] if not all(end[0] for end in ends) else 0
+    reach = (rect[0], rect[1], rect[2] + tall, rect[3] + wide)
+    if reach[2] < change.first or rect[0] > change.first or reach[3] < change.c1 or rect[1] > change.c2:
+        return area
+    if tall or wide:
+        raise VBANotImplemented(f"saving a rule that reads {area}, in rows of a table that were all deleted")
+    now = change.moved(rect) if len(ends) > 1 else change.one(rect)
+    if now == rect and kind == "check" and rect[0] == rect[2] == change.first and _within(rect, change):
+        now = None
+    if now is None:
+        return "#REF!"
+    return ":".join(
+        f"{a or ''}{col}{b or ''}{row}" for (a, col, b, _), row in zip(ends, (now[0], now[2]), strict=False)
+    )
+
+
+def _within(rect, change):
+    return change.c1 <= rect[1] and rect[3] <= change.c2
 
 
 def _reads_lines(f, mover):

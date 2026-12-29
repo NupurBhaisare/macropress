@@ -80,9 +80,9 @@ Some come with limits, and stop the run outside them:
 | Object | Members |
 | --- | --- |
 | Application (and the globals) | ActiveCell, ActiveSheet, ActiveWindow (below), ActiveWorkbook, Calculate, Calculation, Cells, Columns, CutCopyMode, DisplayAlerts, DisplayStatusBar, EnableEvents, Evaluate (and `[A1+1]`), Intersect, Range, Rows, ScreenUpdating, Selection, Sheets, StatusBar, ThisWorkbook, Union (below), Wait, Workbooks, WorksheetFunction, Worksheets, and the worksheet functions by name (`Application.Match`, below) |
-| Workbook | Activate, ActiveSheet, Name, Names, Protect, ProtectStructure, ProtectWindows, Save (the copy is saved when the run ends), Sheets, Unprotect, Worksheets |
-| Sheets, Worksheets | Count, Item, Select (selecting several sheets groups them, as in Excel) |
-| Worksheet | Activate, AutoFilter (its Range and FilterMode), AutoFilterMode, Calculate, Cells, CodeName, Columns, Evaluate, FilterMode, Index, Name (renaming a sheet updates the formulas and names that refer to it), Parent, Paste, Protect, ProtectContents, ProtectDrawingObjects, Protection (its Allow... options), ProtectionMode, ProtectScenarios, Range, Rows, Select, ShowAllData, Sort, Tab (below), Unprotect, UsedRange, Visible |
+| Workbook | Activate, ActiveSheet, Name, Names (below), Protect, ProtectStructure, ProtectWindows, Save (the copy is saved when the run ends), Sheets, Unprotect, Worksheets |
+| Sheets, Worksheets | Add (below), Count, Item, Select (selecting several sheets groups them, as in Excel); Move and Delete of some of them (`Sheets(Array(...))`) |
+| Worksheet | Activate, AutoFilter (its Range and FilterMode), AutoFilterMode, Calculate, Cells, CodeName, Columns, Delete (below), Evaluate, FilterMode, Index, ListObjects (below), Move (below), Name (renaming a sheet updates the formulas and names that refer to it), Parent, Paste, Protect, ProtectContents, ProtectDrawingObjects, Protection (its Allow... options), ProtectionMode, ProtectScenarios, Range, Rows, Select, ShowAllData, Sort, Tab (below), Unprotect, UsedRange, Visible |
 | Range | Activate, Address, Areas, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, Delete (below), End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Find, FindNext, FindPrevious (below), Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Insert (below), Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, RemoveDuplicates (below), Replace (below), Resize, Row, Rows, Select, Sort, SpecialCells (below), Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
 | Areas | Count, Item, For Each |
 | Sort (Worksheet.Sort) | SortFields (Add, Add2, Clear, Count), SetRange, Header, MatchCase, Orientation, SortMethod, Apply |
@@ -214,9 +214,61 @@ formats, protection, fills, cuts, `RemoveDuplicates` and worksheet functions lis
 - **A copy of a filtered range** takes only the rows the filter shows, and pastes their values and formats: a formula
   is pasted as its value, as Excel pastes it. So does a copy of several areas (below).
 
-Not modelled: `Sheets.Add`, `Workbooks.Add`, `Workbooks.Open`, `Workbook.SaveAs`, `Workbook.Close`,
+Not modelled: `Sheets.Copy`, `Workbooks.Add`, `Workbooks.Open`, `Workbook.SaveAs`, `Workbook.Close`,
 `Application.Run`, formats other than number formats and `Locked` (`Font`, `Interior`, `Borders`, `ColumnWidth`: never
 read, and set only when the run passes over them, below), `PageSetup`, charts, pivot tables, shapes and comments.
+
+## Sheets added, moved and deleted
+
+- **`Sheets.Add`** (`Worksheets.Add`): a new sheet goes before the active one unless `Before` or `After` says where, and
+  is the active one and the only one selected. With several sheets selected and nothing said, as many are added. `Count`
+  adds several, the last made first in the list. It is named `Sheet` and a number that goes up with each sheet added,
+  past any name the workbook has. The copy opens in Excel with no module for the new sheet in the VBA project; Excel
+  makes one.
+- **`Move`**, of one sheet or of several (`Sheets(Array("a", "b")).Move After:=...`), which keep the order they stand in.
+- **`Delete`** returns `True`. Excel asks first unless `DisplayAlerts` is off: pass `delete` or `cancel` with `--answer`,
+  or the run stops. The last sheet shown cannot go, nor one that is very hidden (error 1004). The next sheet shown to
+  its right is then active, else the one to its left. A variable that holds the sheet, or a range on it, is error 424.
+- **References to a deleted sheet** become `#REF!` in formulas (`=SUM(#REF!A1:A2)`) and in names; `INDIRECT` finds a new
+  sheet given the old name. Under manual calculation the formulas show their old values until they are calculated.
+- **What stops the run**: `Copy`, a sheet that is not a worksheet, a workbook with a formula over a range of sheets
+  (`=SUM(Jan:Dec!A1)`), and deleting a sheet whose table formulas elsewhere use. **What stops the save**: a chart, a
+  rule or a pivot table that still reads a deleted sheet.
+
+## Names a macro makes
+
+- **`Names.Add`** and **`Range.Name = "Rate"`** make a name for the workbook, or for one sheet (`"Data!Rate"`,
+  `Worksheets("Data").Names.Add`), or give one that is there something else to refer to. `RefersTo` takes a formula, a
+  `Range`, a value or an array; text with no `=` is text. A cell with no sheet is on the active one.
+- **What Excel refuses**, with error 1004: a name that reads as a cell (`A1`, `R1C1`, `R`, `XFD1`), starts with a digit
+  or has a space or a dash in it, and a formula that is broken.
+- A `Name` has `Name`, `RefersTo`, `RefersToR1C1`, `Value`, `Visible` and `Comment`, which can be set, and
+  `RefersToRange`, `Index`, `Parent` and `Delete`. `Range.Name` reads the name of exactly those cells. `Names` lists
+  them in Excel's order, with the hidden ones Excel keeps for newer functions (`_xlfn.IFERROR`).
+- **Formulas follow**: one that was `#NAME?` comes right when the name appears, one that reads a deleted name is
+  `#NAME?`, and a renamed name is renamed in them.
+- **What stops the run**: a name with a relative reference while a cell other than A1 is active, `RefersTo` written R1C1
+  style, and listing the names where it is not known which hidden ones Excel keeps (after a filter, a print area, `LET` or
+  `LAMBDA`). A formula that says whose sheet's a name is (`=Data!Rate`) is saved without a value, for Excel to calculate.
+
+## Tables
+
+- **`ListObjects`** by number or name, and `Range.ListObject`; a table's `Range`, `DataBodyRange` (`Nothing` when it has no
+  rows), `HeaderRowRange`, `TotalsRowRange`, `Name`, `ListRows` and `ListColumns`, with `Add` (`Position`) and `Delete`
+  of rows, and `Name`, `Index`, `Range` and `DataBodyRange` of columns.
+- **A new row** takes the number formats and locks of the row above it, and the formulas of calculated columns; what is
+  below the table moves down, in the table's columns only. A table whose last row is deleted keeps one blank row, which
+  the next row added takes.
+- **A table grows** when a macro writes just below it or just to its right, as it does for a user, unless there is a
+  total row or something in the way. A new column with no header is named `Column1`. A formula written to one cell of a
+  column with nothing else in it fills the column. `AutoCorrect.AutoExpandListRange` and `AutoFillFormulasInLists` turn
+  this off.
+- **References to a table** (`Orders[Qty]`, `Orders[@Qty]`, `[@Qty]` inside it, `Orders[[#Headers],[Qty]]`, `Orders[#All]`)
+  in formulas, names and `Range("Orders[Qty]")`. A new header renames the column in all of them.
+- **References to a table's cells** (`B2:B4`, all of a column's rows) take in the rows added at its end, in formulas,
+  names, charts, conditional formats and validation, as in Excel.
+- **What stops the run**: `Resize`, `Unlist`, `ListObjects.Add`, `ListColumns.Add` and `Delete`, a table's filter set or cleared,
+  a date, an error or a formula as a header, and a write that enlarges a filtered table over hidden rows.
 
 ## Rows, columns and cells put in and taken out
 
@@ -240,8 +292,7 @@ read, and set only when the run passes over them, below), `PageSetup`, charts, p
   page breaks, notes, shapes and buttons, charts' and pivot tables' sources, sparklines.
 - **What stops the run**: `Insert` while cells are copied (Excel puts those cells in), part of a merged area moved
   while `DisplayAlerts` is on (Excel asks), whole rows or columns together with other cells, cells that move part of
-  a table, a new column in a table or a new row in one with a calculated column, a deleted total row, a filtered
-  table, and a workbook with a formula over a range of sheets (`=SUM(Jan:Dec!A1)`) or a name that is partly relative.
+  a table, a new column in a table, a deleted total row, a filtered table, and a workbook with a formula over a range of sheets (`=SUM(Jan:Dec!A1)`) or a name that is partly relative.
 - **What stops the save**: a data table, an embedded object whose cells were deleted, a rule that reads the cell to its
   left where the change splits it, overlapping conditional formats where it is not known which Excel would let win, and
   any part of the file that names the cells moved and that MacroPress does not know.

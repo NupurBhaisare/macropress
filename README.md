@@ -44,7 +44,7 @@ and hand back the result. It works just as well in a script, a scheduled job or 
   its translation.
 - **Runs it against a model of the workbook**: `Range`, `Cells`, `End(xlUp)`, `CurrentRegion`, `Offset`, `Resize`,
   `Insert` and `Delete`, `Copy`, `Cut` and `PasteSpecial`, `FillDown` and `AutoFill`, `Sort`, `RemoveDuplicates`, `AutoFilter`, `ClearContents`, number formats,
-  sheet protection and hidden sheets, sheets and named ranges, formulas (A1 or R1C1 style, arrays and spills) that
+  sheet protection and hidden sheets, sheets added, moved and deleted, tables, named ranges, formulas (A1 or R1C1 style, arrays and spills) that
   recalculate when their inputs change, `WorksheetFunction`, and VBA's own rules: Variant conversions, banker's rounding, error numbers,
   `On Error`. The full list is in [docs/supported.md](docs/supported.md).
 - **Answers the questions macros ask**: answers to `MsgBox` and `InputBox` come from the command line, and `Now`,
@@ -60,7 +60,7 @@ and hand back the result. It works just as well in a script, a scheduled job or 
 MacroPress covers macros that move and compute data. It stops, at the line and with the reason, when a macro:
 
 - sets formatting other than number formats: fonts, colours, borders, column widths (unless told to pass over it);
-- adds, copies or deletes sheets, or uses charts or pivot tables;
+- copies sheets, or uses charts or pivot tables;
 - opens or saves other workbooks, reads or writes files, sends mail, or calls Windows through `Declare` or
   `CreateObject`;
 - uses `Scripting.Dictionary`, class modules, UserForms or user-defined types (VBA's own `Collection` is modelled);
@@ -222,7 +222,7 @@ It stops with "not modelled" on:
 
 - setting fonts, colours and borders (number formats are modelled), unless `--skip-appearance` passes over them
 - reaching outside the workbook: `CreateObject`, Outlook, `Shell`, files and folders (`Dir`, `Kill`), other workbooks
-- UserForms, charts, pivot tables, adding sheets or workbooks
+- UserForms, charts, pivot tables, copying sheets, adding workbooks
 
 Two gaps do not stop a run, and the report names them when they apply:
 

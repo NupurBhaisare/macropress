@@ -22,7 +22,7 @@ split into eight groups. Each can be built, checked against Excel and released b
 | 3 | [Finding and collecting](#3-finding-and-collecting) | `Scripting.Dictionary` (the rest is done) | nothing (a Windows recording for `Dictionary`) | medium |
 | 4 | [Numbers as text](#4-numbers-as-text) | nothing known (4.1 to 4.4 are done) | 1 | medium |
 | 5 | [Appearance](#5-appearance) | `Font`, `Interior`, `Borders`, `ColumnWidth`, `Merge` | 1, 4 | large |
-| 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Sheets.Add`, `Sheets.Copy` (6.1, `Insert` and `Delete`, is done) | 3 for filtered deletes, 5 for copies | very large |
+| 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Sheets.Copy` (6.1, `Insert` and `Delete`, and the rest of 6.2 are done) | 3 for filtered deletes, 5 for copies | very large |
 | 7 | [Other workbooks and files](#7-other-workbooks-and-files) | `Workbooks.Open`, `SaveAs`, `Open … For Output`, Outlook | 4, 5, 6 | very large |
 | 8 | [Left for Excel, or refused on purpose](#8-left-for-excel-or-refused-on-purpose) | `RefreshAll`, `GoalSeek`, PDF, charts | nothing | small |
 
@@ -508,6 +508,16 @@ rules that read the cell to their left where the change splits them.
 - **Names**: `Names.Add`, `Range.Name =`, for the workbook or for one sheet; names that look like cells are
   refused; a formula that was `#NAME?` comes right when its name appears.
 - **Tables** afterwards: `ListRows.Add`, `DataBodyRange` (`Nothing` when empty), columns that fill themselves.
+
+**Status**: done but for `Copy`, which waits for group 5; recorded from Excel first (220 tests). What it settled: the number
+in a new sheet's name goes up with every sheet added and is not used again; `Count:=3` puts the sheet made last first;
+a new sheet is taken by Excel with no module for it in the VBA project; the sheet shown to the right of a deleted one is
+active next; `=Gone!A1` becomes `=#REF!A1`, and a name for it `=#REF!$A$1`; a name used before it is made comes right,
+also inside `IFERROR` and `INDIRECT`; a workbook's name given again while the active sheet has its own by that name is the
+sheet's. A table grows when a macro writes below or beside it, as when a user types there. References that end on its last
+row and start on its header or first row take in a new one, in formulas, names, charts and rules, each in its own way; a
+formula put alone in an empty column fills it. The saved copies were compared with Excel's own, and opened in it. Left
+open: `Resize`, `Unlist`, making a table, adding or deleting its columns by name, and its filter.
 
 ## 7. Other workbooks and files
 

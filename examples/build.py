@@ -467,14 +467,16 @@ def _serial(day):
     return (day - dt.date(1899, 12, 30)).days
 
 
-def _sheet_xml(index, columns, rows, strings, has_buttons, styles=None, protection=""):
-    """protection: a <sheetProtection> element, for a sheet the file saves protected."""
+def _sheet_xml(index, columns, rows, strings, has_buttons, styles=None, protection="", tables=()):
+    """protection: a <sheetProtection> element, for a sheet the file saves protected. tables: see _table_xml. A cell
+    that is a formula is {"f": the formula, "v": the value the file keeps for it, a number or text}."""
     styles = styles or STYLES
     cols = ""
     for i, column in enumerate(columns, 1):
         width, style = column if isinstance(column, tuple) else (column, None)
         formatted = f' style="{styles[style]}"' if style else ""
         cols += f'<col min="{i}" max="{i}" width="{width}"{formatted} customWidth="1"/>'
+    cols = f"<cols>{cols}</cols>" if cols else ""
     body = []
     for r, row in enumerate(rows, 1):
         cells = []
@@ -485,6 +487,10 @@ def _sheet_xml(index, columns, rows, strings, has_buttons, styles=None, protecti
             if value is None:
                 if s:
                     cells.append(f'<c r="{ref}"{s}/>')
+            elif isinstance(value, dict):
+                kind = ' t="str"' if isinstance(value["v"], str) else ""
+                kept = escape(str(value["v"]))
+                cells.append(f'<c r="{ref}"{s}{kind}><f>{escape(value["f"])}</f><v>{kept}</v></c>')
             elif isinstance(value, bool):
                 cells.append(f'<c r="{ref}"{s} t="b"><v>{int(value)}</v></c>')
             elif isinstance(value, str):
@@ -498,12 +504,37 @@ def _sheet_xml(index, columns, rows, strings, has_buttons, styles=None, protecti
             body.append(f'<row r="{r}">{"".join(cells)}</row>')
     selected = ' tabSelected="1"' if index == 1 else ""
     drawing = '<drawing r:id="rId1"/>' if has_buttons else ""
+    listed = "".join(f'<tablePart r:id="rIdT{i}"/>' for i in range(1, len(tables) + 1))
+    table_parts = f'<tableParts count="{len(tables)}">{listed}</tableParts>' if tables else ""
     return (
         f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet xmlns="{MAIN}" xmlns:r="{REL}">'
         f'<sheetPr codeName="Sheet{index}"/><sheetViews><sheetView workbookViewId="0"{selected}/></sheetViews>'
-        f'<sheetFormatPr defaultRowHeight="15"/><cols>{cols}</cols><sheetData>{"".join(body)}</sheetData>{protection}'
+        f'<sheetFormatPr defaultRowHeight="15"/>{cols}<sheetData>{"".join(body)}</sheetData>{protection}'
         '<pageMargins left="0.7" right="0.7" top="0.75" bottom="0.75" header="0.3" footer="0.3"/>'
-        f"{drawing}</worksheet>"
+        f"{drawing}{table_parts}</worksheet>"
+    )
+
+
+def _table_xml(number, name, ref, columns, totals=(), headers=True):
+    """A table over cells the sheet's rows fill: columns are the names in its header, or (name, the formula the column
+    gives its new rows). totals: what its last row, a totals row, says of each column: a label, the name of a function
+    after "=", or None."""
+    named = ""
+    for i, column in enumerate(columns, 1):
+        title, formula = column if isinstance(column, tuple) else (column, None)
+        inside = f"<calculatedColumnFormula>{escape(formula)}</calculatedColumnFormula>" if formula else ""
+        total = totals[i - 1] if totals else None
+        said = f' totalsRow{"Function" if total[0] == "=" else "Label"}="{escape(total.lstrip("="))}"' if total else ""
+        named += f'<tableColumn id="{i}" name="{escape(title)}"{said}>{inside}</tableColumn>'
+    first, last = ref.split(":")
+    c, r = _cell_ref(last)
+    filtered = f'<autoFilter ref="{first}:{_col_letters(c + 1)}{r + 1 - bool(totals)}"/>' if headers else ""
+    counts = "" if headers else ' headerRowCount="0"'
+    counts += ' totalsRowCount="1"' if totals else ' totalsRowShown="0"'
+    return (
+        f'<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<table xmlns="{MAIN}" id="{number}" name="{name}" '
+        f'displayName="{name}" ref="{ref}"{counts}>{filtered}<tableColumns count="{len(columns)}">{named}'
+        "</tableColumns></table>"
     )
 
 
@@ -599,9 +630,26 @@ def build_workbook(name, spec=None, folder=None):
         ("/xl/sharedStrings.xml", "application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"),
     ]
     workbook_rels = []
+    tables_made = 0
     for i, (_name, columns, rows, buttons, *options) in enumerate(sheets, 1):
         protection = options[0].get("protection", "") if options else ""
-        parts[f"xl/worksheets/sheet{i}.xml"] = _sheet_xml(i, columns, rows, strings, bool(buttons), styles, protection)
+        tables = options[0].get("tables", ()) if options else ()
+        parts[f"xl/worksheets/sheet{i}.xml"] = _sheet_xml(
+            i, columns, rows, strings, bool(buttons), styles, protection, tables
+        )
+        sheet_rels = [("rId1", f"{REL}/drawing", f"../drawings/drawing{i}.xml")] if buttons else []
+        for t, table in enumerate(tables, 1):
+            tables_made += 1
+            parts[f"xl/tables/table{tables_made}.xml"] = _table_xml(tables_made, *table)
+            sheet_rels.append((f"rIdT{t}", f"{REL}/table", f"../tables/table{tables_made}.xml"))
+            overrides.append(
+                (
+                    f"/xl/tables/table{tables_made}.xml",
+                    "application/vnd.openxmlformats-officedocument.spreadsheetml.table+xml",
+                )
+            )
+        if sheet_rels:
+            parts[f"xl/worksheets/_rels/sheet{i}.xml.rels"] = _rels(sheet_rels)
         overrides.append(
             (
                 f"/xl/worksheets/sheet{i}.xml",
@@ -611,9 +659,6 @@ def build_workbook(name, spec=None, folder=None):
         workbook_rels.append((f"rId{i}", f"{REL}/worksheet", f"worksheets/sheet{i}.xml"))
         if buttons:
             parts[f"xl/drawings/drawing{i}.xml"] = _drawing_xml(buttons)
-            parts[f"xl/worksheets/_rels/sheet{i}.xml.rels"] = _rels(
-                [("rId1", f"{REL}/drawing", f"../drawings/drawing{i}.xml")]
-            )
             overrides.append(
                 (f"/xl/drawings/drawing{i}.xml", "application/vnd.openxmlformats-officedocument.drawing+xml")
             )

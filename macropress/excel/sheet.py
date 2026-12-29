@@ -15,11 +15,12 @@ from ..values import (
     to_long,
     to_str,
 )
-from .addresses import _COLS, col_letters, col_num, parse_area
+from . import tables
+from .addresses import col_letters, parse_area
 from .constants import MAX_COL, MAX_ROW, PENDING
 from .looks import SheetLooks, Tab
 from .protection import ALLOW, Password, ProtectionObject, SheetProtection, check_password
-from .range import Range, several
+from .range import Range, lines_within, several
 from .sorting import SortObject
 from .storage import NORMAL, Cell, restyled
 
@@ -97,6 +98,19 @@ class Sheet(VBAObject):
         self.ui_only = False  # protected with UserInterfaceOnly: macros may change what a user may not
         self.looks = SheetLooks()  # what statements passed over (--skip-appearance) leave that a macro can see
         self._sort = None
+        self.filtered = False  # whether it has or had a filter, which Excel keeps a hidden name for
+        self.read = None  # its place among the sheets of the file, None for one a macro added
+        self.deleted = False
+
+    def vba_member(self, name, args=(), kwargs=None):
+        if self.deleted:
+            raise VBARuntimeError(424, "Object required")
+        return super().vba_member(name, args, kwargs)
+
+    def vba_let_member(self, name, args, kwargs, value):
+        if self.deleted:
+            raise VBARuntimeError(424, "Object required")
+        return super().vba_let_member(name, args, kwargs, value)
 
     # --- storage ---
     def fresh(self):
@@ -728,6 +742,21 @@ class Sheet(VBAObject):
     def get_parent(self):
         return self.book
 
+    def get_type(self):
+        return -4167  # xlWorksheet
+
+    def get_names(self, index=None):
+        return self.book.names_of(self, index)
+
+    def m_move(self, before=None, after=None):
+        return self.book.move_sheets([self], before, after)
+
+    def m_delete(self):
+        return self.book.delete_sheets([self])
+
+    def m_copy(self, before=None, after=None):
+        raise VBANotImplemented("Worksheet.Copy")
+
     def get_visible(self):
         return {"visible": -1, "hidden": 0, "veryHidden": 2}.get(self.state, -1)
 
@@ -780,6 +809,8 @@ class Sheet(VBAObject):
 
     def range_from_text(self, text):
         t = text.strip()
+        if "[" in t:
+            return tables.named_cells(self.book, t)
         if "," in t:
             return self._areas_from_text(t)
         sheet = self
@@ -794,14 +825,8 @@ class Sheet(VBAObject):
         area = parse_area(t)
         if area is not None:
             return Range(sheet, *area)
-        m = re.match(r"^([A-Za-z_][\w.]*)\[(.*)\]$", t)
-        if m and m.group(1).lower() in self.book.tables:
-            return self.table_range(self.book.tables[m.group(1).lower()], m.group(2))
         if t.lower() in self.book.tables:
-            tbl = self.book.tables[t.lower()]
-            return Range(
-                self.book.find_sheet(tbl.sheet), tbl.r1 + tbl.header_rows, tbl.c1, tbl.r2 - tbl.totals_rows, tbl.c2
-            )
+            return tables.named_cells(self.book, t)
         ref = self.book.resolve_name(t, sheet)
         ev = self.book._evaluator(sheet)
         if ref is not None and ev.named_formula(("name", t)) is not None:  # OFFSET(...): the cells it comes to
@@ -833,23 +858,6 @@ class Sheet(VBAObject):
             raise VBANotImplemented(f"the range {text!r}: a name for several areas within it")
         return several(found[0].sheet, [r.rect for r in found])
 
-    def table_range(self, tbl, spec):
-        sheet = self.book.find_sheet(tbl.sheet)
-        body_r1, body_r2 = tbl.r1 + tbl.header_rows, tbl.r2 - tbl.totals_rows
-        s = spec.strip()
-        if s.lower() == "#all":
-            return Range(sheet, tbl.r1, tbl.c1, tbl.r2, tbl.c2)
-        if s.lower() == "#headers":
-            return Range(sheet, tbl.r1, tbl.c1, tbl.r1, tbl.c2)
-        if s.lower() == "#data" or s == "":
-            return Range(sheet, body_r1, tbl.c1, body_r2, tbl.c2)
-        col = s.strip("[]")
-        names = [c.lower() for c in tbl.columns]
-        if col.lower() not in names:
-            raise VBARuntimeError(1004, f"Table {tbl.name} has no column {col!r}")
-        c = tbl.c1 + names.index(col.lower())
-        return Range(sheet, body_r1, c, body_r2, c)
-
     def get_cells(self, rowindex=None, columnindex=None):
         if rowindex is None and columnindex is None:
             return Range(self, 1, 1, MAX_ROW, MAX_COL)
@@ -858,30 +866,16 @@ class Sheet(VBAObject):
     def get_rows(self, rowindex=None):
         if rowindex is None:
             return Range(self, 1, 1, MAX_ROW, MAX_COL, view="rows")
-        v = default_value(rowindex)
-        if isinstance(v, str):
-            area = parse_area(v if ":" in v else f"{v}:{v}")
-            if area is None or area[1] != 1 or area[3] != MAX_COL:
-                raise VBARuntimeError(13, "Type mismatch")
-            return Range(self, area[0], 1, area[2], MAX_COL, view="rows")
-        r = to_long(v)
-        if not 1 <= r <= MAX_ROW:
+        first, last = lines_within(rowindex, "rows")
+        if not 1 <= first <= last <= MAX_ROW:
             raise VBARuntimeError(1004, "Application-defined or object-defined error")
-        return Range(self, r, 1, r, MAX_COL, view="rows")
+        return Range(self, first, 1, last, MAX_COL, view="rows")
 
     def get_columns(self, columnindex=None):
         if columnindex is None:
             return Range(self, 1, 1, MAX_ROW, MAX_COL, view="columns")
-        v = default_value(columnindex)
-        if isinstance(v, str):
-            m = _COLS.match(v) or _COL.match(v)
-            if not m:
-                raise VBARuntimeError(13, "Type mismatch")
-            c1 = col_num(m.group(1))
-            c2 = col_num(m.group(2)) if m.lastindex == 2 else c1
-            return Range(self, 1, c1, MAX_ROW, c2, view="columns")
-        c = to_long(v)
-        return Range(self, 1, c, MAX_ROW, c, view="columns")
+        first, last = lines_within(columnindex, "columns")
+        return Range(self, 1, first, MAX_ROW, last, view="columns")
 
     def m_select(self, replace=None):
         self.book.select_sheets([self], replace is None or bool(default_value(replace)))
@@ -1001,6 +995,13 @@ class Sheet(VBAObject):
     def get_autofilter(self):
         """Worksheet.AutoFilter: the sheet's filter, Nothing where it has none."""
         return AutoFilter(self) if self.autofilter is not None else NOTHING
+
+    def get_listobjects(self, index=None):
+        """The sheet's tables (see listobjects.py)."""
+        from .listobjects import ListObjectsCollection  # noqa: PLC0415 - listobjects imports range
+
+        found = ListObjectsCollection(self)
+        return found if index is None else found.item(index)
 
     def get_autofiltermode(self):
         return self.autofilter is not None

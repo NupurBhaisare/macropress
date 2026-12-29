@@ -62,7 +62,7 @@ def _refuse_what_was_not_recorded(rng, r1, c1, r2, c2):
     if any(r1 <= r <= r2 for r in sheet.hidden_rows) or any(c1 <= c <= c2 for c in sheet.hidden_cols):
         raise VBANotImplemented("RemoveDuplicates over hidden rows or columns")
     areas = [*sheet.merged, *sheet.spills.values()]
-    areas += [(t.r1, t.c1, t.r2, t.c2) for t in sheet.book.tables.values() if t.sheet.lower() == sheet.name.lower()]
+    areas += [(t.r1, t.c1, t.r2, t.c2) for t in sheet.book.tables.values() if t.sheet is sheet]
     if any(not (a[2] < r1 or a[0] > r2 or a[3] < c1 or a[1] > c2) for a in areas):
         raise VBANotImplemented("RemoveDuplicates over merged cells, a table or a dynamic array's cells")
     if any(r1 <= r <= r2 for r in (*sheet.row_formats, *sheet.row_unlocked)):

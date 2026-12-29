@@ -22,9 +22,11 @@ from .errors import VBANotImplemented
 from .excel import PENDING, area_text, col_letters, parse_area
 from .formula import display_syntax, file_syntax, needs_arrays, ref_size, rename_sheets
 from .numfmt import BUILTIN_FORMATS, builtin_code
+from .relisted import relist, relisted
 from .shifted import default_width, replay
+from .tableparts import write_tables
 from .values import XLError
-from .xlsx import NS, REL_NS, Package, custom_formats, read_workbook
+from .xlsx import FILTER_NAME, NS, REL_NS, Package, custom_formats, read_workbook
 
 M = NS[1:-1]
 R = REL_NS[1:-1]
@@ -121,17 +123,20 @@ def save_workbook(book, original_path, out_path):
     shifted = any(sheet is not None for sheet, _, _ in book.shifts)
     if shifted:  # cells put in or taken out: the parts that name cells follow, and what is left is compared
         replay(pkg, book, _check_moves)
+    elif book.moves:
+        _check_moves(pkg, listed_sheets(pkg), book.moves)
+    if relisted(book, len(listed_sheets(pkg))):  # sheets added, deleted or moved: the file has them so before the two
+        relist(pkg, book)  # are compared
+        shifted = True
+    write_tables(pkg, book)
     base = read_workbook(original_path, pkg)
-    if len(base.sheets) != len(book.sheets):
-        raise VBANotImplemented("saving after sheets were added or deleted")
     sst = _shared_string_index(pkg)
     styles = _Styles(pkg.read("xl/styles.xml")) if "xl/styles.xml" in pkg.names else None
     renamed = {
         old.name.lower(): new.name for old, new in zip(base.sheets, book.sheets, strict=False) if old.name != new.name
     }
-    rels = {rid: target for rid, _, target in pkg.rels("xl/workbook.xml")}
     wb_root = etree.fromstring(pkg.read("xl/workbook.xml"))
-    sheet_parts = [rels[s.get(f"{{{R}}}id")] for s in wb_root.iter(q("sheet"))]
+    sheet_parts = [part for _, part in listed_sheets(pkg)]
 
     patched = {}
     metadata = _Metadata(_default_cm(book), pkg)
@@ -171,11 +176,8 @@ def save_workbook(book, original_path, out_path):
         )  # fmt: skip
         if old_af != new_af:
             filter_refs[i] = new.autofilter
-    if book.moves:
-        if renamed:
-            raise VBANotImplemented("saving after cells were cut and sheets renamed in one run")
-        if not shifted:
-            _check_moves(pkg, book, sheet_parts, book.moves)
+    if book.moves and renamed:
+        raise VBANotImplemented("saving after cells were cut and sheets renamed in one run")
     patched["xl/workbook.xml"] = _patch_workbook(wb_root, base, book, pending_formulas, filter_refs, renamed)
     if styles is not None and styles.changed:
         patched["xl/styles.xml"] = etree.tostring(styles.root, xml_declaration=True, encoding="UTF-8", standalone=True)
@@ -195,9 +197,15 @@ def save_workbook(book, original_path, out_path):
                 continue
             data = patched.get(info.filename)
             out.writestr(info, data if data is not None else pkg.read(info.filename))
-        for name in sorted(set(patched) - pkg.names):  # parts the copy has and the original had not
-            out.writestr(name, patched[name])
+        for name in sorted({*patched, *pkg.changed} - {*pkg.zip.namelist(), *dropped}):  # and those it had not
+            out.writestr(name, patched.get(name) or pkg.read(name))
     return sorted(p for p in {*patched, *pkg.changed} - dropped if re.fullmatch(r"xl/worksheets/[^/]+", p))
+
+
+def listed_sheets(pkg):
+    """The file's sheets, in their order: (name, part) of each."""
+    rels = {rid: target for rid, _, target in pkg.rels("xl/workbook.xml")}
+    return [(s.get("name"), rels[s.get(REL_NS + "id")]) for s in pkg.xml("xl/workbook.xml").iter(NS + "sheet")]
 
 
 def locked_style(xf):
@@ -277,15 +285,17 @@ _SQREF = re.compile(r'<(conditionalFormatting|dataValidation|hyperlink)\b[^>]*?\
 _SHEET_REF = re.compile(r"((?:'(?:[^']|'')+'|[A-Za-z_][\w.]*))!(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)")
 
 
-def _check_moves(pkg, book, sheet_parts, moves):
+def _check_moves(pkg, files, moves):
     """Cells cut and pasted take their formulas and names with them in the model. Parts of the file this does not
     rewrite (conditional formats, validation, hyperlinks, charts, pivot tables) would be left on the cells as they
-    were: a save where one covers or reads the cells moved, or where they landed, is refused, as not modelled."""
-    index = {s.name.lower(): i for i, s in enumerate(book.sheets)}
+    were: a save where one covers or reads the cells moved, or where they landed, is refused, as not modelled.
+    files: the file's sheets, (name, part) of each."""
+    index = {name.lower(): i for i, (name, _) in enumerate(files)}
     areas = {}  # sheet index -> the rectangles moves took cells from or put them on
     for src, rect, dst, landed in moves:
-        areas.setdefault(index[src.lower()], []).append(rect)
-        areas.setdefault(index[dst.lower()], []).append(landed)
+        for sheet, area in ((src, rect), (dst, landed)):
+            if sheet.read is not None and not sheet.deleted:
+                areas.setdefault(sheet.read, []).append(area)
 
     def hit(i, text):
         found = parse_area(text.replace("$", "")) if text else None
@@ -293,7 +303,7 @@ def _check_moves(pkg, book, sheet_parts, moves):
                                          for a in areas.get(i, ()))  # fmt: skip
 
     for i in areas:
-        xml = pkg.read(sheet_parts[i]).decode("utf-8", "replace")
+        xml = pkg.read(files[i][1]).decode("utf-8", "replace")
         xml = re.sub(r"<sheetData.*?</sheetData>", "", xml, flags=re.S)
         for kind, sqref in _SQREF.findall(xml):
             if any(hit(i, part) for part in sqref.split()):
@@ -859,6 +869,7 @@ def _update_dimension(root, sheet):
 
 
 WORKBOOK_ORDER = ["fileVersion", "fileSharing", "workbookPr", "workbookProtection", "bookViews", "sheets"]
+BEFORE_NAMES = [*WORKBOOK_ORDER, "functionGroups", "externalReferences"]
 
 
 def _patch_workbook(root, base, book, pending_formulas, filter_refs, renamed=None):
@@ -880,14 +891,7 @@ def _patch_workbook(root, base, book, pending_formulas, filter_refs, renamed=Non
             el = etree.Element(q("workbookProtection"), protection[1])
             later = [c for c in root if etree.QName(c).localname in WORKBOOK_ORDER[4:]]
             (later[0].addprevious(el) if later else root.append(el))
-    if renamed or book.shifts:  # a defined name follows its sheet's new name and the cells it names, as in Excel
-        read = {key: iter(refs) for key, refs in book.names.items()}
-        for d in root.iter(q("definedName")):
-            text = next(read[d.get("name").lower()])[1] if d.get("name").lower() in read else None
-            if d.get("name") == "_xlnm._FilterDatabase":  # replay() moved it, or took it out, with the filter
-                d.text = rename_sheets(d.text or "", renamed or {})
-            elif text is not None and text != (d.text or "").strip():
-                d.text = text
+    _write_names(root, book, renamed or {})
     view = root.find(f"{q('bookViews')}/{q('workbookView')}")
     if view is not None and book.active is not None:
         tab = book.sheets.index(book.active)
@@ -900,11 +904,7 @@ def _patch_workbook(root, base, book, pending_formulas, filter_refs, renamed=Non
             calc = etree.SubElement(root, q("calcPr"))
         calc.set("fullCalcOnLoad", "1")
     if filter_refs:
-        names = root.find(q("definedNames"))
-        if names is None:
-            names = etree.Element(q("definedNames"))
-            calc = root.find(q("calcPr"))
-            (calc.addprevious(names) if calc is not None else root.append(names))
+        names = _names_of(root)
         for index, af in filter_refs.items():
             existing = [
                 d
@@ -925,6 +925,52 @@ def _patch_workbook(root, base, book, pending_formulas, filter_refs, renamed=Non
                 )
                 d.text = text
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
+
+
+def _names_of(root):
+    """The workbook's <definedNames>, made where it has none."""
+    names = root.find(q("definedNames"))
+    if names is None:
+        names = etree.Element(q("definedNames"))
+        before = [c for c in root if etree.QName(c).localname in BEFORE_NAMES]
+        before[-1].addnext(names)
+    return names
+
+
+def _write_names(root, book, renamed):
+    """The defined names as the model has them: one follows its sheet's new name and the cells it names, as in Excel;
+    those a macro changed, added or deleted."""
+    place = {sheet: str(i) for i, sheet in enumerate(book.sheets)}
+    of_file = {name.read: name for name in book.all_names() if name.read is not None}
+    new = [name for name in book.all_names() if name.read is None and name.name != FILTER_NAME]
+    n = 0
+    for d in list(root.iter(q("definedName"))):
+        if d.get("name") == FILTER_NAME:  # replay() moved it, or took it out, with the filter
+            d.text = rename_sheets(d.text or "", renamed)
+            continue
+        n, name = n + 1, of_file.get(n)
+        if name is None:
+            d.getparent().remove(d)
+        else:
+            _write_name(d, name, place)
+    for name in sorted(new, key=lambda name: name.name.lower()):
+        _write_name(etree.SubElement(_names_of(root), q("definedName")), name, place)
+    names = root.find(q("definedNames"))
+    if names is not None and not len(names):
+        root.remove(names)
+
+
+def _write_name(d, name, place):
+    d.set("name", name.name)
+    if name.scope is not None:
+        d.set("localSheetId", place[name.scope])
+    if name.text != (d.text or "").strip():
+        d.text = file_syntax(name.text)
+    for attr, value, plain in (("hidden", "1" if name.hidden else "0", "0"), ("comment", name.comment, "")):
+        if value != plain and d.get(attr) not in (value, "true"):
+            d.set(attr, value)
+        elif value == plain:
+            d.attrib.pop(attr, None)
 
 
 def _drop_rel(xml, rel_type_suffix):

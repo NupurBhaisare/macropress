@@ -152,7 +152,7 @@ NOT_MODELLED = {
 NOT_MODELLED_GLOBALS = {
     name.lower(): name
     for name in (
-        "ActiveChart ActivePrinter Windows Charts Names CommandBars Dialogs AddIns UserForms Assistant "
+        "ActiveChart ActivePrinter Windows Charts CommandBars Dialogs AddIns UserForms Assistant "
         "ThisCell Excel4MacroSheets DialogSheets"
     ).split()
 }

@@ -135,11 +135,27 @@ The first public release.
   Under a filter a delete takes the rows shown. The saved copy follows in every part that names a cell: looks,
   conditional formats, validation, links, notes, buttons and shapes, charts, pivot sources. What is not known to come
   out as in Excel stops the run or the save ([docs/supported.md](docs/supported.md)).
+- **Sheets, names and tables** ([roadmap](docs/roadmap.md), 6.2), recorded from Excel first (220 more tests in the
+  parity suite), and the saved copies compared with Excel's own and opened in it:
+  - `Sheets.Add`, `Move` and `Delete`, with `Before`, `After` and `Count`, of several sheets too. `Delete` asks (`--answer`)
+    unless `DisplayAlerts` is off, and references to what is gone are `#REF!`. `Copy` is still refused.
+  - `Names.Add` and `Range.Name =`, for the workbook or one sheet, changing, renaming, hiding and deleting names. A
+    formula that was `#NAME?` comes right when its name appears.
+  - `ListObjects`: `ListRows.Add` and `Delete`, `DataBodyRange` and the other parts of a table, `ListColumns`. Tables grow
+    when a macro writes below or beside them, calculated columns fill themselves, and formulas read tables by name
+    (`Orders[Qty]`, `[@Qty]`).
 
 ### Fixed
 
 Found by running those macros in both Excel and MacroPress and comparing every answer.
 
+- **Values written just below or beside a table**: they went into the cells and the table stayed as it was, so its
+  formulas, filter and total missed them. The table now takes them in, as in Excel.
+- **A cut in a workbook with a table** ended in an error of MacroPress's own.
+- **Conditional formats and validation, once the last cells of some of their columns are deleted**: Excel leaves the
+  area whole; MacroPress cut it down.
+- **`Rows.Item(2)` and `Columns.Item("B")` of a range** gave one cell instead of the row or column, and
+  `Columns("1")` gave a column where Excel stops with error 1004.
 - **Ranges named backwards in a formula** (`=SUM(B9:A1)`) were taken as empty: the sum was 0. They are the same cells
   from any corner, and `Formula` gives them back in order (`=SUM(A1:B9)`), also after a fill makes one end pass the
   other.

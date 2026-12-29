@@ -13,7 +13,7 @@ import re
 import unicodedata
 from decimal import ROUND_HALF_UP, Decimal
 
-from . import entry
+from . import entry, structured
 from .errors import VBANotImplemented
 from .values import XLError, date_to_serial, fifteen, format_double, typed_number
 
@@ -23,18 +23,19 @@ _TOKEN = re.compile(
     r"""
  (?P<ws>\s+)
 |(?P<str>"(?:[^"]|"")*")
+|(?P<gone>\#REF!(?:\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?|\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}|\$?\d+:\$?\d+)(?![\w(\[]))
 |(?P<err>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\#REF!|\#(?:N/A|DIV/0!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!))
 |(?P<ref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?(?![\w(\[]))
-|(?P<colref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}(?![\w(]))
-|(?P<rowref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?\d+:\$?\d+(?![\w(]))
+|(?P<colref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}(?![\w(!]))
+|(?P<rowref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?\d+:\$?\d+(?![\w(!]))
 |(?P<num>\d+\.?\d*(?:[eE][-+]?\d+)?|\.\d+(?:[eE][-+]?\d+)?)
 |(?P<func>[A-Za-z_][\w.]*(?=\())
-|(?P<name>[A-Za-z_][\w.]*(?:\[[^\]]*\])*)
+|(?P<name>[A-Za-z_][\w.]*(?:\[(?:[^\[\]']|'.|\[(?:[^\[\]']|'.)*\])*\])?)
 |(?P<op><>|<=|>=|[-+*/^&=<>(),%{};@:])
 """,
     re.VERBOSE,
 )
-REFERENCE_KINDS = ("ref", "colref", "rowref")
+REFERENCE_KINDS = ("ref", "colref", "rowref")  # "gone" is a reference to a sheet deleted since, #REF!A1
 # One end of a reference's area: a cell (A1), a column (A) or a row (1), each part with or without its $.
 END = re.compile(r"(?:(\$?)([A-Za-z]{1,3}))?(?:(\$?)(\d+))?")
 
@@ -55,12 +56,13 @@ def area_in_order(area):
 
 # Text no token reads that holds no reference either: a [table column] or [other workbook], and a 'quoted sheet' name
 # before a defined name. Taken whole, no part of it is ever read as a reference.
-_OPAQUE = re.compile(r"\[(?:[^\[\]]|\[[^\]]*\])*\]|'(?:[^']|'')*'")
+_OPAQUE = re.compile(r"\[(?:[^\[\]']|'.|\[(?:[^\[\]']|'.)*\])*\]|\[(?:[^\[\]]|\[[^\]]*\])*\]|'(?:[^']|'')*'")
 
 
 def _error(text):
-    """The error a piece of a formula is: Sheet1!#REF!, a reference whose cells were deleted, is #REF!."""
-    return XLError(text[text.rindex("#") :])
+    """The error a piece of a formula is: Sheet1!#REF!, a reference whose cells were deleted, is #REF!, and so is
+    #REF!A1, one whose sheet was."""
+    return XLError("#REF!" if "#REF!" in text else text)
 
 
 def pieces(text):
@@ -115,7 +117,10 @@ def file_syntax(text):
         text = _replace_nodes(text, "at", lambda body, node, spans: f"SINGLE({_text_of(body, node[1], spans)})")
     if _BINDS.search(text):
         text = _parameters_marked(text)
-    return "".join(FILE_PREFIX.get(p.upper(), p) if kind == "func" else p for kind, p in pieces(text))
+    return "".join(
+        FILE_PREFIX.get(p.upper(), p) if kind == "func" else "#REF!" if kind == "gone" else p
+        for kind, p in pieces(text)
+    )
 
 
 _XLFN = re.compile(r"(?i)^_xlfn\.(?:_xlws\.)?")
@@ -123,6 +128,11 @@ _XLPM = re.compile(r"(?i)^_xlpm\.")
 _XLOP = re.compile(r"(?i)^_xlop\.(.*)$")
 _BINDS = re.compile(r"(?i)\b(?:LET|LAMBDA)\(")
 _PRIMARY = ("ref", "name", "func", "array", "paren")
+
+
+def binds(text):
+    """Whether a formula may give names of its own to values, with LET or LAMBDA."""
+    return _BINDS.search(text) is not None
 
 
 def _param_key(node):
@@ -197,13 +207,13 @@ def bound_names(text):
 
 def display_syntax(text):
     """A formula as VBA's Formula property shows it: without the file's _xlfn. and _xlpm. prefixes, an optional
-    parameter (_xlop.y) as [y], and _xlfn.SINGLE(x) as @x."""
+    parameter (_xlop.y) as [y], _xlfn.SINGLE(x) as @x, and Table1[[#This Row],[Qty]] as Table1[@Qty] (see within)."""
     out = []
     for kind, p in pieces(text):
         if kind == "func":
             p = _XLPM.sub("", _XLFN.sub("", p))
         elif kind == "name":
-            p = _XLOP.sub(r"[\1]", _XLPM.sub("", p))
+            p = _XLOP.sub(r"[\1]", _XLPM.sub("", p)) if "[" not in p else structured.shown(p)
         out.append(p)
     text = "".join(out)
     if "SINGLE(" in text.upper():
@@ -214,6 +224,11 @@ def display_syntax(text):
 
         text = _replace_nodes(text, "SINGLE", at)
     return text
+
+
+def within(text, table):
+    """A formula display_syntax has written, as a cell of the table of that name shows it: [@Qty] for its own column."""
+    return "".join(structured.shown(p, table) if kind == "name" and "[" in p else p for kind, p in pieces(text))
 
 
 def _text_of(body, node, spans):
@@ -330,11 +345,19 @@ class _Unsure(Exception):
     pass
 
 
-def _implicit(tree, spans, size, top="top"):
+def _implicit(tree, spans, size, top="top", sure=True):
     """The @ Excel shows in a formula that is not a dynamic array, as Formula2 shows it: [(offset, node)] of the
     ranges and results it takes one value of. size(node) is a ref's or name's (rows, columns). Raises _Unsure where
-    Excel's choice is not known."""
+    Excel's choice is not known; with sure=False, only where that is not known of a range, not of a result."""
     sites = []
+
+    def known(ask, *nodes):
+        try:
+            return any(ask(node) for node in nodes)
+        except _Unsure:
+            if sure:
+                raise
+            return False
 
     def many(node):
         """Whether a node may stand for several values once its ranges in value places are taken as one."""
@@ -424,13 +447,13 @@ def _implicit(tree, spans, size, top="top"):
             inner = "array" if place == "array" else "operand"
             walk(node[2], inner)
             walk(node[3], inner)
-            if place in ("top", "value", "held", "operand") and (_arrayish(node[2]) or _arrayish(node[3])):
+            if place in ("top", "value", "held", "operand") and known(_arrayish, node[2], node[3]) and sure:
                 raise _Unsure
             return
         if kind == "func":
             name, args = node[1], node[2]
             one = "value" if place in ("top", "value") else "held"
-            if place in ("top", "value", "held", "operand") and _func_many(node):
+            if place in ("top", "value", "held", "operand") and known(_func_many, node) and sure:
                 if place in ("value", "held") or name not in (
                     "INDEX",
                     "IF",
@@ -481,11 +504,15 @@ def _implicit(tree, spans, size, top="top"):
     return sites
 
 
-def ref_size(book, sheet):
-    """size(node), for the views below: (rows, columns) of what a ref or name of a formula on `sheet` names."""
+def ref_size(book, sheet, least=2):
+    """size(node), for the views below: (rows, columns) of what a ref or name of a formula on `sheet` names. A table's
+    column counts as many rows (least) even where the table has one: Excel shows it with @ then too (recorded)."""
     ev = Evaluator(book, sheet, None)
 
     def size(node):
+        table = book.tables.get(node[1].partition("[")[0].lower()) if node[0] == "name" else None
+        if table is not None:
+            return structured.size(table, node[1], least)
         named = ev.named_formula(node)
         if named is not None:
             if named[0] in ("num", "str", "bool"):
@@ -518,6 +545,22 @@ def formula2_view(text, size):
     body = parser.body
     for start in sorted((parser.spans[id(n)][0] for n in sites), reverse=True):
         body = body[:start] + "@" + body[start:]
+    return body
+
+
+def one_of_columns(text, size, one):
+    """A formula that is not a dynamic array, as it is entered, with one(name) in place of each name it takes one value
+    of: a table's column. None where which those are is not known."""
+    parser = Parser(text)
+    tree = parser.parse()
+    try:
+        sites = [node for node in _implicit(tree, parser.spans, size, sure=False) if node[0] == "name"]
+    except _Unsure:
+        return None
+    body = parser.body
+    for node in sorted(sites, key=lambda n: parser.spans[id(n)][0], reverse=True):
+        start, end = parser.spans[id(node)]
+        body = body[:start] + one(node[1]) + body[end:]
     return body
 
 
@@ -691,7 +734,7 @@ class Parser:
                 row.append(val[1:-1].replace('""', '"'))
             elif kind == "name" and val.upper() in ("TRUE", "FALSE"):
                 row.append(val.upper() == "TRUE")
-            elif kind == "err":
+            elif kind in ("err", "gone"):
                 row.append(_error(val))
             else:
                 raise _bad_array(self.text)
@@ -718,7 +761,7 @@ class Parser:
             return ("num", number)
         if kind == "str":
             return ("str", val[1:-1].replace('""', '"'))
-        if kind == "err":
+        if kind in ("err", "gone"):
             return ("err", _error(val))
         if kind in REFERENCE_KINDS:
             return ("ref", val)
@@ -1079,14 +1122,53 @@ def sheet_ref(name):
 def rename_sheets(text, renamed):
     """The formula with its references to renamed sheets ({old name lower-cased: new name}) naming the new ones, as
     Excel rewrites them; all in one pass, so two sheets can swap names."""
-    out = []
+    out, before = [], (None, "")
     for kind, piece in pieces(text):
-        if kind in (*REFERENCE_KINDS, "err") and "!" in piece[:-1]:
+        if kind in (*REFERENCE_KINDS, "err") and "!" in piece[:-1] and not _beyond_book(before):
             sheet, area = ref_parts(piece) if kind != "err" else (ref_parts(piece[:-5] + "A1")[0], "#REF!")
             if sheet.lower() in renamed:
                 piece = f"{sheet_ref(renamed[sheet.lower()])}!{area}"
         out.append(piece)
+        before = (kind, piece)
     return "".join(out)
+
+
+def _beyond_book(before):
+    """Whether what comes next in a formula is another workbook's: [Book2]Sheet1!A1."""
+    return before[0] is None and before[1].startswith("[")
+
+
+def without_sheet(text, gone):
+    """The formula after the sheet named `gone` was deleted: Gone!A1:A2 is #REF!A1:A2, as Excel keeps it (recorded)."""
+    if gone.lower().replace("'", "''") not in text.lower():
+        return text
+    out, before, listed = [], (None, ""), list(pieces(text))
+    for i, (kind, piece) in enumerate(listed):
+        if not _beyond_book(before):
+            if kind in REFERENCE_KINDS and "!" in piece:
+                sheet, area = ref_parts(piece)
+                if sheet.lower() == gone.lower():
+                    piece = f"#REF!{area}"
+            elif (kind == "err" and "!" in piece[:-1] and ref_parts(piece[:-5] + "A1")[0].lower() == gone.lower()) or (
+                listed[i + 1 : i + 2] == [(None, "!")] and ref_parts(piece + "!A1")[0].lower() == gone.lower()
+            ):
+                raise VBANotImplemented(f"deleting the sheet {gone}, which ={text} reads by a name or cells deleted")
+        out.append(piece)
+        if kind != "ws":
+            before = (kind, piece)
+    return "".join(out)
+
+
+def spans_sheets(text):
+    """Whether a formula reads a range of sheets: SUM(First:Last!A1)."""
+    if ":" not in text or "!" not in text:
+        return False
+    listed = [p for p in pieces(text) if p[0] != "ws"]
+    for i, (kind, piece) in enumerate(listed):
+        if kind in REFERENCE_KINDS and "!" in piece and not (i and _beyond_book(listed[i - 1])):
+            if ":" in ref_parts(piece)[0] or (i > 1 and listed[i - 1] == ("op", ":") and listed[i - 2][0] == "name"):
+                return True
+    return False
 
 
 def _binary(op, a, b):
@@ -1227,10 +1309,12 @@ class Evaluator:
                 raise VBANotImplemented(f"formula reference {node[1]}")
             return (sheet,) + rect
         name = node[1]
-        m = re.match(r"^([A-Za-z_][\w.]*)\[(.*)\]$", name)
-        if m and m.group(1).lower() in self.book.tables:
-            r = self.sheet.table_range(self.book.tables[m.group(1).lower()], m.group(2))
-            return (r.sheet, r.r1, r.c1, r.r2, r.c2)
+        table = self.book.tables.get(name.partition("[")[0].lower())
+        if table is not None:
+            rect = structured.cells_of(table, name, self.sheet, self.cell)
+            if isinstance(rect, XLError):
+                raise _Err(rect)
+            return (table.sheet, *rect)
         if self.named_formula(node) is not None:
             v = self.named(node) if self.read is not None else None
             if isinstance(v, Array) and v.rect is not None:
@@ -1239,7 +1323,8 @@ class Evaluator:
         ref = self.book.resolve_name(name, self.sheet)
         if ref is None:
             raise _Err(XLError("#NAME?"))
-        return self.rect_of(("ref", ref.lstrip("=")))
+        ref = ref.lstrip("=")
+        return self.rect_of(("name" if "[" in ref else "ref", ref))  # cells, or a table's
 
     def _cells_of(self, node):
         """The cells one side of a range names: a reference, or what a function hands back as cells (#VALUE! for a

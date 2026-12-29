@@ -283,6 +283,10 @@ class Window(VBAObject):
             self.app.book.active.looks.restyle(1, 1, MAX_ROW, MAX_COL)
         count(self.app, "ActiveWindow")
 
+    def get_selectedsheets(self):
+        book = self.app.book
+        return book.group([s for s in book.sheets if s in book.selected])
+
     def m_smallscroll(self, down=None, up=None, toright=None, toleft=None):
         require(self.app, "Window.SmallScroll")
         for v in (down, up, toright, toleft):

@@ -7,7 +7,7 @@ continues on a guess.
 
 from .addresses import area_text, col_letters, col_num, parse_area, shift_formula
 from .application import Application, Globals, WorkbooksCollection
-from .book import VOLATILE, Book, FormulaInfo, NameObject, NamesCollection, SheetGroup, SheetsCollection
+from .book import VOLATILE, Book, FormulaInfo
 from .constants import MAX_COL, MAX_ROW, PENDING, XL_CONSTANTS
 from .filters import (
     OPS,
@@ -22,10 +22,12 @@ from .filters import (
     wildcard_regex,
 )
 from .functions import WorksheetFunction
+from .names import NameObject, NamesCollection
 from .range import Clipboard, Range
 from .sheet import Sheet
+from .sheets import SheetGroup, SheetsCollection
 from .sorting import SortFields, SortKey, SortObject, sort_range
-from .storage import Cell, Table
+from .storage import Cell, DefinedName, Table
 
 __all__ = [
     "MAX_ROW",
@@ -39,6 +41,7 @@ __all__ = [
     "shift_formula",
     "Cell",
     "Table",
+    "DefinedName",
     "wildcard_regex",
     "Criterion",
     "ValuesCriterion",

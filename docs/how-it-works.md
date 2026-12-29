@@ -80,6 +80,8 @@ The converted functions run against the model:
 | [excel/](../macropress/excel/) | Excel's objects: `Application`, `Workbook`, `Worksheet`, `Range`, `Sort`, `AutoFilter`, `WorksheetFunction`, copy and paste, the selection and grouped sheets |
 | [entry.py](../macropress/entry.py), [numfmt.py](../macropress/numfmt.py) | What Excel makes of text written to a cell (`"$5"`, `"5%"`, `"1,234"`), and number formats: what VBA reads from a cell that has one, and which format a write leaves |
 | [formula.py](../macropress/formula.py) | Worksheet formulas: a tokenizer and parser for Excel's formula syntax, and an evaluator for the functions listed in [supported.md](supported.md) |
+| [excel/sheets.py](../macropress/excel/sheets.py), [excel/names.py](../macropress/excel/names.py) | Sheets added, moved and deleted; defined names |
+| [excel/tables.py](../macropress/excel/tables.py), [excel/listobjects.py](../macropress/excel/listobjects.py), [structured.py](../macropress/structured.py) | Tables: how they grow and fill, what a macro sees of them, and references by their names (`Orders[Qty]`) |
 | [excel/shifting.py](../macropress/excel/shifting.py) | `Range.Insert` and `Range.Delete`: one rule for where a reference goes, and everything that follows the cells |
 | [excel/book.py](../macropress/excel/book.py) | Recalculation: which formulas read which cells (an index, so a write finds them without passing the rest), which are stale after a write, and calculating them before their values are read |
 
@@ -96,8 +98,10 @@ sheet, and defined names. Where macros inserted or deleted cells, [shifted.py](.
 the same changes, in the same order, on every part that names a cell: looks, merged areas, conditional formats,
 validation, links, tables, notes, shapes, charts and pivot sources. Every other part (the VBA project, styles,
 drawings, charts, other sheets) is copied byte for byte, so whatever MacroPress doesn't model is kept, not lost.
-Changes it cannot save faithfully, such as a sheet added or deleted, or a renamed sheet that a chart still refers to,
-stop the save rather than produce a broken file.
+Sheets added, moved or deleted
+are listed first ([relisted.py](../macropress/relisted.py)), and tables say last what they have become
+([tableparts.py](../macropress/tableparts.py)). Changes it cannot save faithfully, such as a deleted or renamed sheet that
+a chart still refers to, stop the save rather than produce a broken file.
 
 ## 8. Report ([api.py](../macropress/api.py), [snapshot.py](../macropress/snapshot.py), [ledger.py](../macropress/ledger.py))
 

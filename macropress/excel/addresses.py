@@ -136,7 +136,7 @@ def formula_to_r1c1(text, r, c):
     shows once (C[-3], not C[-3]:C[-3]); a range of cells keeps both ends."""
     out = []
     for kind, piece in _pieces(text):
-        if kind not in fx.REFERENCE_KINDS:
+        if kind not in fx.REFERENCE_KINDS and kind != "gone":
             out.append(piece)
             continue
         head, bang, area = piece.rpartition("!")
@@ -146,7 +146,7 @@ def formula_to_r1c1(text, r, c):
             rows = (f"R{row}" if rabs else _offset("R", int(row) - r)) if row else ""
             cols = (f"C{col_num(col)}" if cabs else _offset("C", col_num(col) - c)) if col else ""
             ends.append(rows + cols)
-        if kind != "ref" and len(ends) == 2 and ends[0] == ends[1]:
+        if None in fx.END.fullmatch(area.split(":")[0]).group(2, 4) and ends[0] == ends[-1]:  # whole columns or rows
             ends = ends[:1]
         out.append(head + bang + ":".join(ends))
     return "".join(out)

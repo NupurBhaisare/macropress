@@ -24,7 +24,8 @@ from .excel import col_letters, parse_area, shift_formula
 from .excel.addresses import _pieces
 from .excel.constants import MAX_COL, MAX_ROW
 from .excel.shifting import _shift_keys, _source, band_after, filter_after, followed, merges_after
-from .relative import Formula, areas_of, gaps, split, text_at
+from .excel.tables import Stretched, Widened
+from .relative import Formula, areas_of, gaps, split, stretched_rule, text_at
 from .xlsx import NS, REL_NS
 
 M, R = NS[1:-1], REL_NS[1:-1]
@@ -85,15 +86,28 @@ class Replay:
         return self.by_name.get(name.lower())
 
     def run(self, check_moves):
+        kept = {sheet.read for sheet in self.book.sheets}
         for sheet, mover, below in self.book.shifts:
             if sheet is None:
                 self.write()
-                check_moves(self.pkg, self.book, [s.part for s in self.sheets], [mover])
+                check_moves(self.pkg, [(s.name, s.part) for s in self.sheets], [mover])
                 continue
-            moved = self.sheets[self.book.sheets.index(sheet)]
+            if sheet.read is None or sheet.deleted:  # one a macro added, which nothing in the file reads, or deleted
+                continue
+            moved = self.sheets[sheet.read]
+            if isinstance(mover, Widened):
+                self._widen(moved, mover)
+                continue
+            if isinstance(mover, Stretched):
+                for i, other in enumerate(self.sheets):
+                    if i in kept:
+                        other.stretch(moved, mover)
+                self._follow_others(moved, mover)
+                continue
             moved.shift(mover, below)
-            for other in self.sheets:
-                other.follow(moved, mover, below)
+            for i, other in enumerate(self.sheets):
+                if i in kept:
+                    other.follow(moved, mover, below)
             self._follow_others(moved, mover)
             self._follow_filter_name(moved, mover)
         self.write()
@@ -154,8 +168,8 @@ class Replay:
                 else:
                     d.text = self.text(d.text, sheet, sheet, mover)
 
-    def _follow_others(self, sheet, mover):
-        """Charts and pivot tables' sources, which belong to no sheet in particular."""
+    def _parts(self):
+        """The parts that belong to no sheet in particular and name cells: charts, pivot tables' sources."""
         if self.others is None:
             known = {part for s in self.sheets for part in s.parts()}
             self.others = {}
@@ -167,7 +181,28 @@ class Replay:
                 data = self.pkg.read(part)
                 if any(s.named_in(data) for s in self.sheets):
                     self.others[part] = etree.fromstring(data)
-        for part, root in self.others.items():
+        return self.others
+
+    def _widen(self, sheet, change):
+        """A table took in a column: a chart of all of it would have a series more."""
+        r1, c1, r2, c2 = change.rect
+        for part, root in self._parts().items():
+            if ln(root) != "chartSpace":
+                continue
+            read = set()
+            for text in {el.text for el in root.iter() if ln(el) == "f" and el.text}:
+                for kind, piece in _pieces(text):
+                    name, area = fx.ref_parts(piece) if kind in fx.REFERENCE_KINDS else (None, "")
+                    if name is not None and self.find(name) is sheet:
+                        a = parse_area(area)
+                        if a[0] <= r2 and r1 <= a[2]:
+                            read.update(range(max(a[1], c1), min(a[3], c2) + 1))
+            if len(read) == c2 - c1 + 1:
+                raise VBANotImplemented(f"saving a chart of table {change.name}, which took in a column ({part})")
+
+    def _follow_others(self, sheet, mover):
+        """What they name follows."""
+        for part, root in self._parts().items():
             nowhere = object()  # a reference that names no sheet
             for el in root.iter():
                 name = ln(el)
@@ -176,6 +211,8 @@ class Replay:
                         now = mover.moved(parse_area(el.get("ref")))
                         if now is None:
                             raise VBANotImplemented("saving after all of a pivot table's source cells were deleted")
+                        if isinstance(mover, Stretched) and ref_text(now) != el.get("ref"):
+                            raise VBANotImplemented("saving a pivot table of cells that a table has more rows of now")
                         el.set("ref", ref_text(now))
                 elif name in ("f", "sqref") and el.text and "!" in el.text:
                     el.text = self.text(el.text, nowhere, sheet, mover)
@@ -563,8 +600,93 @@ class SheetFile:
                 lambda m: m.group(1) + text(m.group(2), self, sheet, mover) + m.group(3),
                 self.vml[part],
             )
-        for _, table in self.of("table"):
-            self._table_formulas(table, sheet, mover)
+
+    # --- a table of any sheet has other rows ---
+    def stretch(self, sheet, mover):
+        """A table of `sheet` has other rows of data, and no cell moved (tables.Stretched): the rules for its cells, and
+        what here reads them. Its own part is written last (tableparts.py)."""
+        if self is not sheet and not self._names(sheet):
+            return
+        root, text = self.load(), self.replay.text
+        for el, at in rule_blocks(root):
+            whole = [f for rule in el if rule.get("type") in AT_ONCE for f in rule if ln(f) in ("formula", "f")]
+            ends = [f for x in el.iter() if ln(x) == "cfvo" for f in [x.find(f"{{{XM}}}f")] if f is not None]
+            ends = [f.text for f in whole + ends] + [x.get("val") for x in el.iter() if ln(x) == "cfvo"]
+            if any(end and text(end, self, sheet, mover) != end for end in ends):
+                raise VBANotImplemented("saving a scale or a data bar that reads rows of a table which has others now")
+            formulas = [f for rule in el if rule.get("type") not in AT_ONCE for f in rule if ln(f) in ("formula", "f")]
+            self._stretch_rule(el if at is None else at, formulas, sheet, mover, "format")
+        for el, at, formulas in self._validations():
+            plain = len(formulas) == 1 and len(_pieces(formulas[0].text or "")) == 1 and "!" not in formulas[0].text
+            kind = "list" if plain and self is sheet and el.get("type") == "list" else "check"
+            if kind == "check" and el.get("type") == "list" and len(_pieces(formulas[0].text or "")) > 1:
+                if any(text(f.text, self, sheet, mover) != f.text for f in formulas if f.text):
+                    raise VBANotImplemented(f"saving a list to pick from, ={formulas[0].text}, of a table's rows")
+            self._stretch_rule(at, formulas, sheet, mover, kind)
+        for f in self.arrays:
+            if f.text:
+                f.text = text(f.text, self, sheet, mover)
+        links = [el.get(name) for el in self.controls for name in LINKS & set(map(str, el.attrib))]
+        for kind in ("ctrlProp", "drawing"):
+            links += [
+                el.get(n) for _, part in self.of(kind) for el in part.iter() for n in LINKS & set(map(str, el.attrib))
+            ]
+        for part in self.drawings():
+            links += re.findall(r"<x:Fmla(?:Link|Range|Group|Txbx)>\s*([^<]*?)\s*<", self.vml[part])
+        later = root.find(q("extLst"))
+        links += [f.text for f in later.iter(f"{{{XM}}}f") if ln(f.getparent()) in ("sparkline", "sparklineGroup")] \
+            if later is not None else []  # fmt: skip
+        for link in links:
+            if text(link, self, sheet, mover) != link:
+                raise VBANotImplemented(f"saving a control, a shape or a sparkline that reads {link}, rows of a table")
+        if self is sheet and mover.rows == "used":
+            self._row_used(mover)
+
+    def _stretch_rule(self, holder, formulas, sheet, mover, kind):
+        """A rule's cells and formulas. holder: the element that names the cells, by its attribute or its own text."""
+        by_text = ln(holder) == "sqref"
+        before = areas_of(holder.text if by_text else holder.get("sqref"))
+        after = [mover.moved(area) for area in before] if self is sheet else before
+        was = min(a[0] for a in before), min(a[1] for a in before)
+        for f in formulas:
+            if f.text:
+                f.text = stretched_rule(f.text, was, after, self, sheet, mover, self.replay.find, kind)
+        if after != before:
+            if by_text:
+                holder.text = sqref(after)
+            else:
+                holder.set("sqref", sqref(after))
+
+    def _validations(self):
+        """Its validations: (the element, the one that names its cells, the formulas)."""
+        for el in self.root.iterfind(f"{q('dataValidations')}/{q('dataValidation')}"):
+            yield el, el, el.findall(q("formula1")) + el.findall(q("formula2"))
+        for el in self.root.iterfind(f"{q('extLst')}/{q('ext')}/{{{X14}}}dataValidations/{{{X14}}}dataValidation"):
+            yield el, el.find(f"{{{XM}}}sqref"), [f for x in el if ln(x) in ("formula1", "formula2") for f in x]
+
+    def _row_used(self, mover):
+        """The blank row of an emptied table became a row: cells a password opens there are none now, or start one row
+        down (recorded)."""
+        held = self.root.find(q("protectedRanges"))
+        for el in list(held if held is not None else ()):
+            areas = [
+                None
+                if a[0] == a[2] == mover.first and mover.moved((*a[:2], a[2] + 1, a[3]))[0] != a[0]
+                else mover.moved(a)
+                for a in areas_of(el.get("sqref"))
+            ]
+            if None in areas and len(areas) == 1:
+                held.remove(el)
+            else:
+                el.set("sqref", sqref([a for a in areas if a is not None]))
+        if held is not None and not len(held):
+            self.root.remove(held)
+        links = self.root.find(q("hyperlinks"))
+        cells = [parse_area(el.get("ref")) for el in (links if links is not None else ())]
+        for _, root in self.of("comments"):
+            cells += [parse_area(el.get("ref")) for el in root.iter(q("comment"))]
+        if any(a[0] <= mover.first <= a[2] and a[1] <= mover.c2 and mover.c1 <= a[3] for a in cells):
+            raise VBANotImplemented("saving a note or a link in the first row of a table whose rows were all deleted")
 
     def _names(self, sheet):
         """Whether anything here but a plain formula names the sheet."""
@@ -667,16 +789,6 @@ class SheetFile:
                     lines.remove(el)
             if not len(lines):
                 box.remove(group)
-
-    def _table_formulas(self, table, sheet, mover):
-        """The formulas a table keeps for its columns, where they name cells and not columns."""
-        for column in table.iter(q("tableColumn")):
-            for f in [f for f in column if ln(f) in ("calculatedColumnFormula", "totalsRowFormula") and f.text]:
-                if not any(kind in fx.REFERENCE_KINDS for kind, _ in _pieces(f.text)):
-                    continue
-                if any(kind in fx.REFERENCE_KINDS and "$" not in piece for kind, piece in _pieces(f.text)):
-                    raise VBANotImplemented(f"saving cells moved with a table column whose formula is ={f.text}")
-                f.text = self.replay.text(f.text, self, sheet, mover)
 
 
 # ---------------------------------------------------------------------------
@@ -1202,16 +1314,21 @@ class Shape:
 # ---------------------------------------------------------------------------
 
 
+def rule_blocks(root):
+    """A sheet's conditional formats: [(the element, the one whose text names its cells, None where it does)]."""
+    later = f"{q('extLst')}/{q('ext')}/{{{X14}}}conditionalFormattings/{{{X14}}}conditionalFormatting"
+    return [(el, None) for el in root.findall(q("conditionalFormatting"))] + [
+        (el, el.find(f"{{{XM}}}sqref")) for el in root.findall(later)
+    ]
+
+
 class Formats:
     """A sheet's conditional formats after cells moved. Where two that Excel puts elsewhere in their order color the same
     cells and it is not known which it would let win, the save stops."""
 
     def __init__(self, sheet, moved, mover, below):
         self.sheet, self.moved, self.mover, self.below = sheet, moved, mover, below
-        root = sheet.root
-        self.blocks = [(el, None) for el in root.findall(q("conditionalFormatting"))]
-        later = f"{q('extLst')}/{q('ext')}/{{{X14}}}conditionalFormattings/{{{X14}}}conditionalFormatting"
-        self.blocks += [(el, el.find(f"{{{XM}}}sqref")) for el in root.findall(later)]
+        self.blocks = rule_blocks(sheet.root)
 
     def run(self):
         placed = {

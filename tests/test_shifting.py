@@ -13,7 +13,8 @@ from test_workbook_files import PARTS, _press, _run, _value, _workbook
 
 from macropress import runtime
 from macropress.errors import VBANotImplemented, VBARuntimeError
-from macropress.excel import Book
+from macropress.excel import Book, DefinedName
+from macropress.excel.addresses import parse_area
 from macropress.excel.sheet import Sheet
 from macropress.xlsx import read_workbook
 
@@ -64,6 +65,15 @@ def _rules(xml):
     return found
 
 
+def _covered(sqref):
+    """The cells of some areas."""
+    found = set()
+    for area in sqref.split():
+        r1, c1, r2, c2 = parse_area(area)
+        found |= {(r, c) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1)}
+    return found
+
+
 def _when(sqref, formula, priority):
     rule = f'<cfRule type="expression" priority="{priority}"><formula>{formula}</formula></cfRule>'
     return f'<conditionalFormatting sqref="{sqref}">{rule}</conditionalFormatting>'
@@ -100,7 +110,7 @@ def test_deleting_rows_one_at_a_time_takes_time_in_proportion():
 
 def test_rows_deleted_while_formulas_that_take_one_cell_of_a_named_range_wait():
     book = _sheets("Data", "Two")
-    book.names["area"] = [(None, "Two!$A$1:$A$9")]
+    book.names["area"] = [DefinedName("Area", "Two!$A$1:$A$9")]
     vba = (
         'For i = 1 To 9\nWorksheets("Two").Cells(i, 1).Value = i\nNext\n'
         'For i = 3 To 9\nCells(i, 2).Formula = "=Area+Two!A1:A9"\nNext\n'
@@ -163,6 +173,27 @@ def test_a_rule_that_reads_only_its_own_cell_keeps_the_cells_others_close_up_fro
     # one that reads the cell on its left: Excel's file says something else than its screen, so the copy is not saved
     with pytest.raises(VBANotImplemented):
         _saved(tmp_path, 'Range("B4:B5").Delete xlToLeft', after=_when("D2:D10", "D2&gt;C1", 1))
+
+
+@pytest.mark.parametrize(
+    ("area", "delete", "left"),
+    [
+        ("A2:D4", 'Range("A4:C4").Delete xlUp', "A2:D4"),  # the last cells of some columns: the area stays whole
+        ("A2:D4", 'Range("A4:C6").Delete xlUp', "A2:D4"),
+        ("A2:D4", 'Range("D2:D3").Delete xlToLeft', "A2:D4"),
+        ("A2:D4", 'Range("A2:C4").Delete xlUp', "D2:D4"),
+        ("A2:D4", 'Range("A3:C3").Delete xlUp', "A2:D3 D4"),
+        ("A2:D4", 'Range("A2:C2").Delete xlUp', "A2:C3 D2:D4"),
+        ("A2:D8", 'Range("A6:C7").Delete xlUp', "A2:D5 A6:C6 D6:D8"),
+        ("B2:B8", 'Range("B8").Delete xlUp', "B2:B7"),
+        ("A2:A4 C2:D4", 'Range("A4:C4").Delete xlUp', "A2:A3 C2:D4"),
+    ],
+)
+def test_a_rules_area_after_cells_of_some_of_its_columns_go(tmp_path, area, delete, left):
+    first = area[0] + "2"
+    saved = _rules(_saved(tmp_path, delete, after=_when(area, f"LEN({first})&gt;1", 1)))
+    assert len(saved) == 1
+    assert _covered(saved.pop()[0]) == _covered(left)  # the same cells: Excel may cut them into other rectangles
 
 
 def test_merged_areas_names_and_array_formulas_of_the_file_follow_the_rows(tmp_path):

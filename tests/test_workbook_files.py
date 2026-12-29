@@ -13,7 +13,7 @@ import pytest
 from macropress import api, codegen, runtime, xlsx
 from macropress.__main__ import REPORT_ITEMS, REPORT_TEXT, _bounded, main
 from macropress.errors import VBANotImplemented
-from macropress.excel import Book, Cell
+from macropress.excel import Book, Cell, DefinedName
 from macropress.source import build_project, from_workbook
 from macropress.xlsx import find_entry_points, read_workbook
 
@@ -139,7 +139,7 @@ def test_a_paste_brings_number_formats_only_when_its_type_says_so(paste, type_na
 
 def test_a_name_read_from_the_cell_that_uses_it_is_not_guessed():
     book = Book.blank(("Data",))
-    book.names = {"fixed": [(None, "Data!$A$1")], "moving": [(None, "Data!A1")]}
+    book.names = {n: [DefinedName(n, ref)] for n, ref in (("fixed", "Data!$A$1"), ("moving", "Data!A1"))}
     ctx = runtime.Context(book=book)
     assert _run(ctx, 'Range("A1").Value = 3\nDebug.Print Range("fixed").Value') == ["3"]
     with pytest.raises(VBANotImplemented, match="relative reference"):
@@ -149,7 +149,7 @@ def test_a_name_read_from_the_cell_that_uses_it_is_not_guessed():
 def test_a_name_brings_no_format_to_a_formula():
     book = Book.blank(("Data",))
     book.find_sheet("Data").rows[1] = {1: Cell(45296.0, None, "yyyy-mm-dd"), 2: Cell(1.0, None, "0.00")}
-    book.names = {"day": [(None, "Data!$A$1")]}
+    book.names = {"day": [DefinedName("day", "Data!$A$1")]}
     vba = """Range("D1").Formula = "=day"
     Range("D2").Formula = "=day+B1"
     Range("D3").Formula = "=A1"

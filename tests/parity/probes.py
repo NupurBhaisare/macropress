@@ -582,7 +582,7 @@ def module_sources():
         out += ["    Application.DisplayAlerts = True", "End Sub", ""]
         by_module.setdefault(module, []).extend(out)
         index.append((row, module, name))
-    sources = {"H": HELPERS}
+    sources = {"H": HELPERS, **CLASSES}
     for module, lines in by_module.items():
         sources[module] = f'Attribute VB_Name = "{module}"\n' + MODULE_HEADERS.get(module, "") + "\n" + "\n".join(lines)
     return sources, index
@@ -4280,6 +4280,835 @@ TB("TTbTotal", "k1_57", PUT("A5", '"Sum"'), PUT("B5", '"none"'), 'S: Frms(L.Tota
 TB("TTbTotal", "k2_57", PUT("A5", '7'), 'w.Range("B5").ClearContents', 'S: Frms(L.TotalsRowRange)', totals=True)
 TB("TTbTotal", "k3_57", PUTF("A5", '=SUM(TB[Qty])'), PUTF("B5", '=MAX(TB[Qty])'), PUTF("C5", '=SUBTOTAL(109,TB[Twice])'), 'S: Frms(L.TotalsRowRange)', totals=True)
 TB("TTbTotal", "k4_57", 'w.Range("A5:C5").ClearContents', 'S: Frms(L.TotalsRowRange)', 'S: L.ShowTotals', totals=True)
+
+# ------------------------------------------------------------------- Nothing where a value is wanted, and lines by text
+def NT(name, *lines):
+    T("TNothing", "no_" + name, "Dim w As Object, x As Object, v As Variant, i As Long, s As String, d As Double, g As Range, b As Boolean", 'Set w = Sheets("ShA")', "Set x = Nothing", "Set v = Nothing", *lines, "w.Cells.Clear")
+NT("operators", 'S: x & "a"', 'S: "a" & v', "N: x + 1", "V: x = 1", "V: v = Empty", "V: Not x", "V: x And True", 'V: x Like "a"', "N: -v", "S: x & Null", "V: 1 < x", "N: 2 ^ x", "V: x Is Nothing", "V: v Is Nothing", "V: x = x")
+NT("functions", "S: CStr(x)", "N: Len(x)", "N: CLng(x)", "S: UCase(x)", "S: Left(x, 1)", "S: Format(x)", "N: Val(v)", "S: Trim(x)", 'N: InStr(x, "a")', 'S: Replace(v, "a", "b")', "N: Abs(x)", "N: Int(x)", "V: CBool(x)", "V: CDate(x)", "V: CVar(x)")
+NT("asked", "V: IsNumeric(x)", "V: IsEmpty(x)", "V: IsNull(x)", "V: IsError(x)", "V: IsDate(x)", "V: IsObject(x)", "V: IsArray(x)", "S: TypeName(x)", "N: VarType(x)", "S: TypeName(IIf(True, x, 1))", "S: TypeName(Array(x)(0))", "S: TypeName(v)", "V: IsNumeric(v)", "V: IsMissing(v)")
+NT("assigned", "i = 4", "E: i = x", "N: i", "E: s = x", "E: d = v", "E: b = x", "E: v = x", "E: x = 1", "E: x = x.Value", "E: g = 5", "E: s = g", "S: g & 1", "E: g.Value = 1", "E: v = Array(1, 2)", "E: v(0) = x", "S: TypeName(v(0))")
+NT("cells", 'w.Range("A1").Value = 3', 'E: w.Range("A1").Value = x', 'E: w.Range("A1").Value2 = x', 'E: w.Range("A1") = v', 'E: w.Range("A1").Formula = x', 'E: w.Range("A1:B2").Value = x', 'S: w.Range("A1").Value & w.Range("B2").Value', 'E: w.Range("A1").Offset(x, 0).Value = 1', "E: w.Cells(1, x).Value = 1", "E: Set g = w.Range(x)", 'E: w.Range("A1").NumberFormat = x', "E: Set g = w.Cells(x)", "E: w.Name = x", "S: w.Name")
+NT("tests", "i = 1", "If x Then i = 2", "S: i", "If Not x Then i = 3", "S: i", "If x And True Then", "i = 4", "Else", "i = 5", "End If", "S: i", "If Not x Is Nothing Then i = 6", "S: i", "If x Is Nothing And v Is Nothing Then i = 7", "S: i")
+NT("headers", "i = 3", "Err.Clear", "Select Case x", "Case 1", "i = 5", "Case Else", "i = 6", "End Select", "X: Err.Number & i", "Err.Clear", "For i = 1 To x", "s = s & i", "Next i", "X: Err.Number & s", "Err.Clear", "For Each v In x", "s = s & 7", "Next v", "X: Err.Number & s")
+NT("sums", "V: Application.Sum(x)", "V: WorksheetFunction.Max(x, 1)", "V: Application.Count(x)", "V: Application.Sum(Array(x, 1))", 'V: Application.IsError(x)', 'V: Application.Match(x, Array(1, 2), 0)', "V: WorksheetFunction.Round(x, 1)", "S: Join(Array(1, 2), x)", "N: UBound(Array(x, x))")
+def GL(e): return f'S: w.Range("C3:F9").{e}.Address(False, False)'
+T("TLineText", "lt_named", "Dim w As Object", 'Set w = Sheets("ShA")', *[GL(e) for e in ('Rows("1:2")', 'Rows("2")', 'Rows("3:2")', 'Columns("A")', 'Columns("B:C")', 'Columns("C:B")', 'Columns("1")', 'Columns("1:2")', 'Rows("A")', 'Rows("$1:$2")', 'Columns("$A:$B")', 'Rows(" 2 ")', 'Rows("0")', 'Columns("a")', 'Rows("2:20")')])
+T("TLineText", "lt_items", "Dim w As Object", 'Set w = Sheets("ShA")', GL('Rows("1:2").Rows(2)'), 'N: w.Range("C3:F9").Rows("1:2").Count', 'N: w.Range("C3:F9").Columns("B:C").Count', GL('Rows("2:3").Cells(1, 1)'), GL('EntireRow.Rows("1:2")'), GL('Rows.Item("1:2")'), GL('Columns.Item("B")'), GL("Rows.Item(2)"), GL("Columns.Item(3)"), GL("Rows(2).Item(1)"), GL("Item(2)"), GL("Item(2, 3)"), GL('Item(2, "B")'), 'S: w.Range("A1:B2,D4:E9").Rows("1:2").Address(False, False)', 'S: w.Range("A1:B2,D4:E9").Columns("B").Address(False, False)')
+T("TLineText", "lt_sheet", "Dim w As Object", 'Set w = Sheets("ShA")', *[f"S: w.{e}.Address(False, False)" for e in ('Rows("2")', 'Rows("3:2")', 'Columns("C:B")', 'Columns("2")', 'Rows.Rows("2:3")', 'Columns.Columns("B")', "Rows.Item(3)", 'Columns.Item("C:D")', 'Rows("A")', 'Rows("1048577")', 'Columns("XFE")', 'Columns("")', 'Rows("2:4").Columns("B")', "Cells.Rows(2)", 'Cells.Item(2, "C")')])
+T("TLineText", "lt_outside", "Dim w As Object, x As Object", 'Set w = Sheets("ShA")', *[f"S: w.{e}.Address(False, False)" for e in ('Rows("")', 'Columns("XFE:XFF")', 'Columns("A:XFE")', 'Columns("AAAA")', 'Range("C3:F9").Columns("XFE")', 'Range("C3:F9").Columns("")', 'Range("C3:F9").Rows("")', 'Columns(" B ")', 'Rows(x)', 'Columns(x)', 'Cells(x)', 'Range("C3:F9").Rows(x)', 'Range("C3:F9").Cells(x)', 'Cells(1, "XFE")', 'Cells(1, "")')])
+T("TLineText", "lt_cells", "Dim w As Object", 'Set w = Sheets("ShA")', *[f"S: w.{e}.Address(False, False)" for e in ('Cells(1, "2")', 'Cells("2", 1)', 'Cells("A", 1)', 'Cells("3")', 'Cells(1, "$B")', 'Cells(1, " B")', 'Cells(1, "b")', "Cells(1, 2.5)", "Cells(1.5, 1)", 'Range("C3:F9").Cells(1, "2")', 'Cells(1, "AAAA")', 'Cells("", 1)', 'Rows("ABCD")', 'Rows(" 1:2 ")', 'Rows("A:B")')])
+
+
+# ------------------------------------------------------------------------------- class modules, properties and own types
+# The probe workbook's class modules, and the code of its first sheet (Out) and of ThisWorkbook. A module that Excel
+# does not compile stops the recording at a dialog, so what VBA might not compile has a module of its own (at the end),
+# and a mistake VBA tells while compiling is left to run time: the variable is declared As Object.
+CLASSES = {}
+
+
+def class_module(name, source, base="FCFB3D2A-A0FA-1068-A738-08002B3371B5", predeclared=False, exposed=False):
+    CLASSES[name] = (f'Attribute VB_Name = "{name}"\nAttribute VB_Base = "0{{{base}}}"\nAttribute VB_GlobalNameSpace = False\n'
+                     f"Attribute VB_Creatable = False\nAttribute VB_PredeclaredId = {predeclared}\nAttribute VB_Exposed = {exposed}\n"
+                     f"Attribute VB_TemplateDerived = False\nAttribute VB_Customizable = {exposed}\n" + source)
+
+
+class_module("KPerson", '''Option Explicit
+Private mName As String
+Public Age As Long
+Public Boss As KPerson
+Private mKids As Collection
+Private mPal As KPerson
+Private Sub Class_Initialize()
+    mName = "nobody"
+    Age = 1
+    Set mKids = New Collection
+End Sub
+Public Property Get Name() As String
+Attribute Name.VB_UserMemId = 0
+    Name = mName
+End Property
+Public Property Let Name(ByVal newName As String)
+    mName = newName
+End Property
+Public Property Get Upper() As String
+    Upper = UCase(Me.Name)
+End Property
+Public Property Get Kids() As Collection
+    Set Kids = mKids
+End Property
+Public Property Get Pal() As KPerson
+    Set Pal = mPal
+End Property
+Public Property Set Pal(ByVal other As KPerson)
+    Set mPal = other
+End Property
+Public Sub AddKid(ByVal who As String, Optional ByVal howOld As Long = 3)
+    Dim kid As New KPerson
+    kid.Name = who
+    kid.Age = howOld
+    Set kid.Boss = Me
+    mKids.Add kid, who
+End Sub
+Public Function Greet(ByRef count As Long, Optional ByVal greeting As String = "Hello") As String
+    count = count + 1
+    Greet = greeting & " " & mName & count
+End Function
+Public Function Self() As KPerson
+    Set Self = Me
+End Function
+Public Function Peek(ByVal other As KPerson) As String
+    Peek = other.Whisper() & other.Upper
+End Function
+Friend Function Whisper() As String
+    Whisper = "psst " & mName
+End Function
+Private Function Inner() As Long
+    Inner = 5
+End Function
+''')
+# no default member
+class_module("KNode", '''Option Explicit
+Public Value As Variant
+Public NextOne As KNode
+Public Data As Variant
+Public Tag As String
+Private hidden As Long
+Public Sub Swap(lhs As Variant, rhs As Variant)
+    Dim held As Variant
+    held = lhs
+    lhs = rhs
+    rhs = held
+End Sub
+Public Sub AddTo(ByRef total As Long)
+    total = total + 10
+End Sub
+Public Sub Renew(ByRef node As KNode)
+    Set node = New KNode
+    node.Tag = "renewed"
+End Sub
+Public Sub Lose(ByVal node As KNode)
+    node.Tag = "seen"
+    Set node = New KNode
+    node.Tag = "lost"
+End Sub
+Public Function Divide(ByVal top As Double, ByVal below As Double) As Double
+    Divide = -1
+    Divide = top / below
+End Function
+Public Function Safe(ByVal below As Double) As String
+    On Error GoTo Failed
+    Safe = "ok" & 10 / below
+    Exit Function
+Failed:
+    Safe = "err" & Err.Number
+End Function
+Public Sub Raise(ByVal code As Long)
+    Err.Raise code, "KNode", "raised " & code
+End Sub
+Public Function Tally() As Long
+    Static calls As Long
+    calls = calls + 1
+    Tally = calls
+End Function
+Public Function Bump() As Long
+    hidden = hidden + 1
+    Bump = hidden
+End Function
+Public Function CountOf(ParamArray items() As Variant) As Long
+    CountOf = UBound(items) + 1
+End Function
+Public Function Pair(ByVal one As Long, Optional ByVal two As Variant) As String
+    Pair = one & "/" & IIf(IsMissing(two), "none", two)
+End Function
+''')
+class_module("KMade", '''Option Explicit
+Public Number As Long
+Private Sub Class_Initialize()
+    MadeCount = MadeCount + 1
+    Number = MadeCount
+End Sub
+Public Property Get Fixed() As Long
+    Fixed = 7
+End Property
+''')
+class_module("KFussy", '''Option Explicit
+Public Size As Long
+Private Sub Class_Initialize()
+    Size = 5
+    Err.Raise 1234, "KFussy", "will not start"
+End Sub
+''')
+class_module("KShared", '''Option Explicit
+Public Hits As Long
+Private Sub Class_Initialize()
+    Hits = 100
+End Sub
+Public Function Hit() As Long
+    Hits = Hits + 1
+    Hit = Hits
+End Function
+''', predeclared=True)
+class_module("KRoster", '''Option Explicit
+Private nodes As Collection
+Private notes As String
+Private Sub Class_Initialize()
+    Set nodes = New Collection
+End Sub
+Private Sub Class_Terminate()
+    Set nodes = Nothing
+End Sub
+Public Property Get Item(ByVal key As Variant) As KNode
+Attribute Item.VB_UserMemId = 0
+    Set Item = nodes(key)
+End Property
+Public Property Set Item(ByVal key As Variant, ByVal node As KNode)
+    nodes.Add node, CStr(key)
+End Property
+Public Property Get Count() As Long
+    Count = nodes.Count
+End Property
+Public Property Get Note(ByVal para As Long, ByVal part As Long) As String
+    Note = para & "." & part & notes
+End Property
+Public Property Let Note(ByVal para As Long, ByVal part As Long, ByVal text As String)
+    notes = notes & "[" & para & "." & part & text & "]"
+End Property
+''')
+class_module("KNotes", '''Option Explicit
+Private notes As String
+Public Property Get Note(ByVal para As Long, Optional ByVal part As Long = 1) As String
+    Note = para & "." & part & notes
+End Property
+Public Property Let Note(ByVal para As Long, Optional ByVal part As Long = 1, ByVal text As String)
+    notes = notes & "[" & para & "." & part & text & "]"
+End Property
+''')
+# one property of each kind of value, for what an assignment to it runs
+class_module("KBox", '''Option Explicit
+Public Trace As String
+Public Plain As Variant
+Private held As Variant
+Private limited As Long
+Public Property Get Content() As Variant
+    Trace = Trace & "G"
+    If IsObject(held) Then Set Content = held Else Content = held
+End Property
+Public Property Let Content(ByVal given As Variant)
+    Trace = Trace & "L"
+    held = given
+End Property
+Public Property Set Content(ByVal given As Variant)
+    Trace = Trace & "S"
+    Set held = given
+End Property
+Public Property Get Limit() As Long
+    Limit = limited
+End Property
+Public Property Let Limit(ByVal given As Long)
+    limited = 1
+    If given < 0 Then Err.Raise 1001, "KBox", "negative"
+    limited = given
+End Property
+Public Property Let Secret(ByVal given As Long)
+    limited = given * 2
+End Property
+Public Property Get Twice(ByVal n As Long) As Long
+    Twice = n * 2
+End Property
+Public Property Get Cell() As Range
+    Set Cell = ThisWorkbook.Worksheets("CollData").Range("G1")
+End Property
+Public Property Let Doubled(given As Long)
+    given = given * 2
+    limited = given
+End Property
+Public Property Get Early() As String
+    Early = "before"
+    Exit Property
+    Early = "after"
+End Property
+''')
+# a class that keeps its values in a Type of its own
+class_module("KState", '''Option Explicit
+Private Type TState
+    Title As String
+    Marks(1 To 3) As Long
+    Total As Long
+End Type
+Private this As TState
+Private before As TState
+Public Sub Mark(ByVal place As Long, ByVal points As Long)
+    before = this
+    this.Marks(place) = points
+    this.Total = this.Total + points
+End Sub
+Public Sub Undo()
+    this = before
+End Sub
+Public Property Get Report() As String
+    With this
+        Report = .Title & ":" & .Marks(1) & "," & .Marks(2) & "," & .Marks(3) & "=" & .Total
+    End With
+End Property
+Public Property Let Title(ByVal text As String)
+    this.Title = text
+End Property
+''')
+class_module("Sheet1", '''Option Explicit
+Private mArea As Long
+Public Property Get Area() As Long
+    Area = mArea + 1
+End Property
+Public Property Let Area(ByVal given As Long)
+    mArea = given
+End Property
+Public Property Get Title() As String
+    Title = Me.Name & "!"
+End Property
+Public Function Grown(ByRef given As Long) As Long
+    given = given + 1
+    Grown = given * 2
+End Function
+Public Sub SetArea(ByVal given As Long, Optional ByVal more As Long = 1)
+    mArea = given + more
+End Sub
+''', base="00020820-0000-0000-C000-000000000046", predeclared=True, exposed=True)
+class_module("ThisWorkbook", '''Option Explicit
+Private mTotal As Long
+Public Property Get Total() As Long
+    Total = mTotal
+End Property
+Public Property Let Total(ByVal given As Long)
+    mTotal = given * 2
+End Property
+''', base="00020819-0000-0000-C000-000000000046", predeclared=True, exposed=True)
+
+MODULE_HEADERS["TClass"] = '''Option Explicit
+Public MadeCount As Long
+Private keeper As KNode
+
+Function NewNode(ByVal tagged As String) As KNode
+    Set NewNode = New KNode
+    NewNode.Tag = tagged
+End Function
+
+Sub RetagIt(ByVal node As KNode, ByVal tagged As String)
+    node.Tag = tagged
+End Sub
+
+Sub SwapNodes(ByRef one As KNode, ByRef two As KNode)
+    Dim held As KNode
+    Set held = one
+    Set one = two
+    Set two = held
+End Sub
+
+Function Kept() As KNode
+    If keeper Is Nothing Then Set keeper = NewNode("kept")
+    Set Kept = keeper
+End Function
+
+Function Tried(ByVal node As KNode) As String
+    On Error GoTo Failed
+    Tried = "x" & node.Divide(1, 0)
+    Exit Function
+Failed:
+    Tried = "caught" & Err.Number
+End Function
+
+Sub AddOne(ByRef n As Long)
+    n = n + 1
+End Sub
+'''
+T("TClass", "cl_basic", "Dim p As KPerson, q As KPerson, n As Long", "Set p = New KPerson", "S: p.Name & p.Age", 'p.Name = "Ann"', "p.Age = 41",
+  "S: p.Name & p.Age & p.Upper", "n = 10", "S: p.Greet(n)", "N: n", 'S: p.Greet(n, "Hi")', 'S: p.Greet(greeting:="Yo", count:=n)', "N: n",
+  "p.AddKid \"Bo\"", 'p.AddKid "Cy", 7', "N: p.Kids.Count", "S: p.Kids(2).Name & p.Kids(\"Bo\").Age & p.Kids(1).Boss.Name", "Set q = p",
+  'q.Name = "Zed"', "S: p.Name", "Set q = New KPerson", "S: p.Name & q.Name", "S: p.Peek(q)", "S: p.Self.Self.Name", 'S: p.Whisper()')
+T("TClass", "cl_ident", "Dim p As KPerson, q As KPerson, o As Object, v As Variant", "V: p Is Nothing", "Set p = New KPerson", "Set q = p", "V: p Is q",
+  "Set o = New KPerson", "V: o Is p", "S: TypeName(p) & TypeName(o) & TypeName(v)", "V: TypeOf o Is KPerson", "V: TypeOf o Is KNode", "V: TypeOf p Is Object",
+  "Set v = p", "V: IsObject(v)", "S: TypeName(v)", "Set o = New Collection", "V: TypeOf o Is KPerson", "V: TypeOf o Is Collection", "Set q = Nothing",
+  "V: q Is Nothing", "V: p Is Nothing", "S: TypeName(q)", 'Set o = ThisWorkbook.Worksheets(1)', "V: TypeOf o Is Worksheet")
+# Dim As New: made when it is used, and again after Set ... = Nothing
+T("TClass", "cl_new", "Dim m As New KMade, i As Long, held As KMade, text As String", "MadeCount = 0", "N: MadeCount", "V: m Is Nothing", "N: MadeCount",
+  "N: m.Number", "Set m = Nothing", "N: MadeCount", "N: m.Number", "Set held = m", "Set m = Nothing", "N: held.Number + m.Number", "For i = 1 To 3",
+  "Dim each1 As New KMade", "text = text & each1.Number", "Next i", "S: text", "With New KMade", "N: .Number", "N: .Fixed + .Number", "End With", "N: MadeCount")
+T("TClass", "cl_late", 'Dim o As Object, x As Variant', "Set o = New KPerson", *told("x = o.Missing"), *told("o.Missing 5"), *told("o.Missing = 5"),
+  *told("x = o.Inner"), *told("x = o.mName"), *told("x = o.Whisper"), *told('o.Upper = "x"'), *told("Set o.Upper = o"), *told("Set o.Missing = o"),
+  'o.Name = "late"', "S: o.Name & o.UPPER & o.age", "x = o.AddKid(\"Bo\")", "S: TypeName(x)", "N: o.Kids.Count")
+T("TClass", "cl_args", "Dim o As Object, x As Variant, n As Long", "Set o = New KNode", *told("x = o.Divide(1)"), *told("x = o.Divide()"),
+  *told("x = o.Divide(1, 2, 3)"), *told("x = o.Divide(1, wrong:=2)"), *told('x = o.Divide("a", 2)'), "V: o.Divide(below:=4, top:=1)",
+  "S: o.Pair(1)", "S: o.Pair(1, 2)", 'S: o.Pair(two:="b", one:=3)', "N: o.CountOf()", "N: o.CountOf(1, 2, 3)", *told("x = o.Pair(, 2)"))
+# an argument for a member that takes none: is it for what the member gives?
+T("TClass", "cl_extra", "Dim o As Object, x As Variant, p As New KPerson", "Set o = p", 'p.AddKid "Bo"', "S: p.Kids(1).Name", "S: p.Kids.Item(1).Name", *told("x = o.Kids(1).Name"), "V: x", "S: o.Kids.Item(1).Name",
+  "x = 5", *told('x = o.Kids("Bo").Age'), "S: x", "Set o = New KNode", *told("x = o.Bump(1)"), *told("x = o.Tag(1)"), *told("o.Tally 1"), "o.Data = Array(1, 2, 3)", *told("x = o.Data(1)"), "V: x", "x = o.Data", "V: x(1)")
+T("TClass", "cl_byref", "Dim node As New KNode, o As Object, x As Variant, y As Variant, n As Long, list(1 To 2) As Variant", "x = 1", "y = 2",
+  "node.Swap x, y", 'S: x & y', "node.Swap x, (y)", 'S: x & y', "x = 3", "y = 4", "Set o = node", "o.Swap x, y", "S: x & y", "Call o.Swap(x, (y))", "S: x & y",
+  "node.AddTo n", "N: n", "o.AddTo n", "N: n", "node.AddTo (n)", "N: n", "list(1) = 5", "list(2) = 6", "node.Swap list(1), list(2)", "S: list(1) & list(2)",
+  "o.Swap list(1), list(2)", "S: list(1) & list(2)", 'node.Value = "v"', "x = 9", "node.Swap node.Value, x", "S: node.Value & x",
+  "o.Swap rhs:=x, lhs:=y", "S: x & y")
+T("TClass", "cl_objarg", "Dim one As KNode, two As KNode, o As Object, held As KNode, n As Long", 'Set one = NewNode("one")', 'Set two = NewNode("two")',
+  'RetagIt one, "changed"', "S: one.Tag", "SwapNodes one, two", "S: one.Tag & two.Tag", "one.Lose two", "S: two.Tag", "Set held = two", "one.Renew two",
+  "S: two.Tag & held.Tag", "Set o = one", "o.Renew held", "S: held.Tag", "o.Lose held", "S: held.Tag", "SwapNodes one.NextOne, two", "V: one.NextOne Is Nothing",
+  "S: two Is Nothing", "S: Kept().Tag", 'Kept.Tag = "again"', "S: Kept.Tag", "Set o = New Collection", *told('RetagIt o, "x"'), "n = 5", "AddOne n",
+  "one.AddTo n", "N: n")
+# an error that leaves a method unhandled reaches whoever called it
+T("TClass", "cl_errs", "Dim node As New KNode, x As Variant, o As Object", "x = 5", *told("x = node.Divide(1, 0)"), "V: x", *told("node.Raise 1000"),
+  *told("node.Raise vbObjectError + 7"), "S: node.Safe(0) & node.Safe(5)", "N: Err.Number", "X: Tried(node)", *told("x = o.Tag"), *told("x = Tried(Nothing)"),
+  *told('node.Value = 1 / 0'), "V: node.Value", *told("node.NextOne.Tag = 5"), "Err.Clear", "node.Raise 13", "X: Err.Number", "X: node.Safe(0) & Err.Number")
+T("TClass", "cl_default", "Dim p As New KPerson, o As Object, x As Variant, c As New Collection", 'p.Name = "Ann"', "Set o = p", 'S: p & "!"', "x = p", "V: x",
+  'V: p = "Ann"', 'o = "Bea"', "S: p.Name", "S: UCase(o)", "c.Add p", "S: c(1)", "S: TypeName(c(1))", "N: VarType(o)", "V: IsEmpty(o)", "V: IsNumeric(o)",
+  f"{S('G1', 'CollData')}.Value = p", f"V: {S('G1', 'CollData')}.Value", "Set x = p", "S: x", 'x = "text"', "V: x", "S: p.Name")
+T("TClass", "cl_nodefault", "Dim o As Object, x As Variant, r As New KRoster", "Set o = New KNode", *told("x = o"), *told("o = 5"), *told("x = o(1)"),
+  *told("o(1) = 5"), *told('x = o & "a"'), *told("x = (o = 5)"), "N: VarType(o)", "V: IsEmpty(o)", *told("x = CStr(o)"), *told(f"{S('G2', 'CollData')}.Value = o"),
+  "Set o = r", *told("x = o"), *told("o = 5"), "N: VarType(o)")
+T("TClass", "cl_array", "Dim team(1 To 3) As KPerson, more() As KPerson, i As Long, o As Object, x As Variant", "V: team(1) Is Nothing",
+  "For i = 1 To 3", "Set team(i) = New KPerson", 'team(i).Name = "T" & i', "Next i", "S: team(1) & team(2).Name & team(3).Upper", "S: TypeName(team)",
+  "ReDim more(1)", "Set more(0) = team(2)", "ReDim Preserve more(2)", "S: more(0).Name", "V: more(2) Is Nothing", *told('more(1).Name = "x"'),
+  "Set o = New KNode", *told("Set more(1) = o"), "x = team", 'x(1).Name = "shared"', "S: team(1).Name",
+  "Erase team", "V: team(1) Is Nothing", 'more(0) = "let"', "S: more(0).Name", "N: UBound(more)")
+T("TClass", "cl_arraynew", "Dim crew(1 To 2) As New KMade", "MadeCount = 0", "N: crew(2).Number", "N: crew(1).Number", "N: crew(2).Number")
+T("TClass", "cl_coll", "Dim c As New Collection, node As KNode, v As Variant, i As Long, text As String", f"{S('G3', 'CollData')}.Value = 12", "For i = 1 To 3", "Set node = New KNode", "node.Value = i * 10",
+  "c.Add node, CStr(i)", "Next i", "N: c(2).Value", 'c("3").Value = 99', "N: node.Value", "For Each node In c", "text = text & node.Value & \",\"", "Next node", "S: text",
+  "V: node Is Nothing", "For Each v In c", "v.Tag = \"t\" & v.Value", "Next v", "S: c(1).Tag & c(3).Tag", "Set c(1).NextOne = c(2)", "S: c(1).NextOne.Tag",
+  "Set c(1).NextOne.NextOne = c(1)", "V: c(1).NextOne.NextOne Is c(1)", "c.Remove 1", "S: c(1).NextOne.Tag", 'c(1).Data = Array(1, 2, 3)', "N: c(1).Data(1)",
+  "N: UBound(c(1).Data)", f"Set c(1).Data = {S('G3', 'CollData')}", "S: TypeName(c(1).Data)", f"c(1).Data = {S('G3', 'CollData')}", "S: TypeName(c(1).Data)")
+T("TClass", "cl_init", "Dim f As KFussy, g As New KFussy, x As Variant", *told("Set f = New KFussy"), "V: f Is Nothing", *told("x = g.Size"), *told("x = g.Size"),
+  *told("x = f.Size"), "S: KShared.Hit & KShared.Hits & KShared.Hit")
+T("TClass", "cl_shared", "Dim s As KShared", "KShared.Hits = 5", "N: KShared.Hit", "Set s = New KShared", "N: s.Hits", "Set s = KShared", "s.Hits = 50", "N: KShared.Hits",
+  "V: s Is KShared", "S: TypeName(KShared)", "V: KShared Is Nothing")
+T("TClass", "cl_own", "Dim one As New KNode, two As New KNode, r As New KRoster, state As New KState", "S: one.Bump & one.Bump & two.Bump & one.Bump",
+  "S: one.Tally & one.Tally & two.Tally & one.Tally", "Set one = Nothing", "S: one.Bump & one.Tally", 'state.Title = "T"', "state.Mark 1, 5", "state.Mark 3, 7", "S: state.Report",
+  "state.Undo", "S: state.Report", 'Set r("a") = NewNode("first")', 'Set r.Item("b") = NewNode("second")', "N: r.Count", 'S: r("b").Tag & r(1).Tag & r.Item(2).Tag',
+  'r("a").Tag = "new"', "S: r(1).Tag", "E: state.Mark 4, 1", "S: state.Report")
+T("TClass", "cl_wrong", "Dim p As KPerson, node As KNode, o As Object, v As Variant", "Set o = New KNode", *told("Set p = o"), "V: p Is Nothing", "Set v = o", *told("Set p = v"), "Set node = v",
+  "V: node Is o", "Set o = Nothing", *told("Set p = o"), "v = 5", *told("Set p = v"), *told("Set o = v"), "Set o = New KPerson", *told("Set node.NextOne = o"), *told("Set o.Boss = v"),
+  "Set v = New KNode", *told("Set o.Boss = v"), "V: o.Boss Is Nothing", *told("V = TypeOf node Is KNode And TypeOf p Is KPerson"), "Set v = Nothing", *told("v = v.Tag"))
+# a public variable that holds an array, and an element of it given a value from outside
+T("TClass", "cl_inside", "Dim o As Object", "Set o = New KNode", "o.Data = Array(1, 2, 3)", *told("o.Data(0) = 9"), "V: o.Data(0)", "V: o.Data(2)")
+T("TClass", "cl_settext", "Dim o As Object", "Set o = New KNode", 'o.Tag = "t"', *told("Set o.Tag = o"), "S: o.Tag")
+
+MODULE_HEADERS["TProp"] = '''Option Explicit
+Private mSpeed As Double
+Private slots(1 To 3) As Variant
+Private trace As String
+
+Public Property Get Speed() As Double
+    Speed = mSpeed
+    If mSpeed > 5 Then Exit Property
+    Speed = Speed + 0.5
+End Property
+Public Property Let Speed(ByVal given As Double)
+    mSpeed = given
+End Property
+Property Get Slot(ByVal i As Long) As Variant
+    If IsObject(slots(i)) Then Set Slot = slots(i) Else Slot = slots(i)
+End Property
+Property Let Slot(ByVal i As Long, ByVal given As Variant)
+    trace = trace & "L" & i
+    slots(i) = given
+End Property
+Property Set Slot(ByVal i As Long, ByVal given As Variant)
+    trace = trace & "S" & i
+    Set slots(i) = given
+End Property
+Property Get Letters() As String()
+    Letters = Split("a,b,c", ",")
+End Property
+Private Property Get Hidden() As Long
+    Static calls As Long
+    calls = calls + 1
+    Hidden = calls
+End Property
+Property Let Raised(given As Long)
+    given = given + 100
+    trace = trace & "R" & given
+End Property
+Function Told(ByVal n As Long) As Long
+    trace = trace & n
+    Told = n
+End Function
+'''
+T("TProp", "po_basic", "Speed = 2", "N: Speed", "N: Speed * 2", "Speed = 8", "N: Speed", "TProp.Speed = Speed + 1", "N: TProp.Speed", "E: Speed = \"x\"", "N: Speed", "N: Hidden + Hidden",
+  "N: UBound(Letters)", "S: Join(Letters, \"-\")", "S: Letters()(1)")
+T("TProp", "po_slots", "Dim x As Variant", f"{S('G3', 'CollData')}.Value = 12", 'trace = ""', 'Slot(1) = "one"', "Set Slot(2) = New Collection", "Slot(2).Add 5", "S: Slot(1)", "N: Slot(2).Count", "V: Slot(3)", "S: trace",
+  f"Set Slot(3) = {S('G3', 'CollData')}", "S: TypeName(Slot(3))", "S: Slot(3).Address", "E: Slot(4) = 1", "E: x = Slot(0)",
+  "S: trace", "TProp.Slot(1) = 7", "N: TProp.Slot(1) + 1")
+# the value is worked out before what stands left of the =
+T("TProp", "po_order", "Dim list(1 To 3) As Variant, n As Long, o As Object", 'trace = ""', "Slot(Told(1)) = Told(2)", "S: trace", 'trace = ""', "list(Told(1)) = Told(2)", "S: trace", 'trace = ""',
+  "Set o = New KRoster", 'o.Note(Told(1), Told(3)) = Told(2)', "S: trace", 'trace = ""', "n = 5", "Raised = n", "N: n", "S: trace", "Dim box As New KBox", "box.Doubled = n", "N: n", "N: box.Limit",
+  "Set o = box", "o.Doubled = n", "N: n")
+T("TProp", "po_modules", "Dim o As Object", "ThisWorkbook.Total = 5", "N: ThisWorkbook.Total", "Sheet1.Area = 3", "N: Sheet1.Area", "S: Sheet1.Title", "Sheet1.Area = Sheet1.Area + ThisWorkbook.Total",
+  "N: Sheet1.Area")
+T("TProp", "po_kinds", "Dim box As New KBox, x As Variant", f"{S('G3', 'CollData')}.Value = 12", 'box.Trace = ""', "box.Content = 5", "x = box.Content", "S: box.Trace", "Set box.Content = New Collection", "S: TypeName(box.Content)",
+  "S: box.Trace", "box.Content.Add 3", "N: box.Content.Count", "S: box.Trace", f"box.Content = {S('G3', 'CollData')}.Value", "V: box.Content", "Set box.Plain = New Collection", "S: TypeName(box.Plain)",
+  "box.Plain = 4", "V: box.Plain", "S: box.Early", "box.Secret = 4", "N: box.Limit", "N: box.Twice(6)")
+T("TProp", "po_errs", "Dim box As New KBox, o As Object, x As Variant", "Set o = box", "box.Limit = 9", *told("box.Limit = -1"), "N: box.Limit", *told('o.Limit = "abc"'), *told("o.Twice = 5"), *told("o.Twice(1) = 5"),
+  *told("x = o.Twice"), *told("x = o.Secret"), *told("Set o.Limit = o"), *told("Set o.Early = o"), *told('o.Early = "x"'), *told("x = o.Limit(1)"), *told("o.Limit(1) = 5"), "o.Cell = 77",
+  f"N: {S('G1', 'CollData')}.Value")
+T("TProp", "po_args", "Dim r As New KRoster, o As Object", 'r.Note(5, 6) = "y"', "S: r.Note(8, 9)", "Set o = r", 'o.Note(2, 3) = "w"',
+  "S: o.Note(2, 3)", *told('o.Note = "v"'), *told('o.Note(1) = "v"'), *told('o.Note(1, 2, 3) = "v"'), "S: r.Note(part:=2, para:=1)",
+  "Set o(\"k\") = New KNode", 'o("k").Tag = "t"', "S: o(\"k\").Tag & o.Item(1).Tag & o.Count", *told('o("k") = 5'))
+# an object given to a Property Let without Set, where the parameter is a Variant; and what a sheet's own property is
+# through a variable that holds the sheet
+T("TProp", "po_object", "Dim o As Object, box As New KBox", f"{S('G3', 'CollData')}.Value = 12", "Set o = New KBox", f"o.Content = {S('G3', 'CollData')}", "S: o.Trace", "S: TypeName(o.Content)", f"box.Content = {S('G3', 'CollData')}",
+  "S: box.Trace", "S: TypeName(box.Content)", 'trace = ""', f"Slot(3) = {S('G3', 'CollData')}", "S: TypeName(Slot(3))", "S: trace")
+T("TProp", "po_nodefault", "Dim o As Object", "Set o = New KBox", *told("o.Content = New KNode"), "S: o.Trace")
+T("TProp", "po_sheet", "Dim o As Object", "Sheet1.Area = 3", "Set o = ThisWorkbook.Worksheets(1)", *told("o.Area = 8"), "N: Sheet1.Area", "N: o.Area")
+
+MODULE_HEADERS["TType"] = '''Option Explicit
+Public Const WIDE As Long = 4
+Public Type TPoint
+    X As Double
+    Y As Double
+End Type
+Public Type TShape
+    Label As String
+    Code As String * 5
+    Pad As String * WIDE
+    Corners(1 To 3) As TPoint
+    Tags() As String
+    Centre As TPoint
+    Made As Date
+    Ready As Boolean
+    Extra As Variant
+    Parts As Collection
+    Count As Integer
+End Type
+Private kept As TPoint
+Private seenText As String
+Private grid(1 To 2, 1 To 2) As TPoint
+
+Function MakePoint(ByVal across As Double, ByVal down As Double) As TPoint
+    MakePoint.X = across
+    MakePoint.Y = down
+End Function
+Function MakeList(ByVal n As Long) As TPoint()
+    Dim list() As TPoint, i As Long
+    ReDim list(1 To n)
+    For i = 1 To n
+        list(i).X = i
+    Next i
+    MakeList = list
+End Function
+Sub ShiftIt(p As TPoint, ByVal by As Double)
+    p.X = p.X + by
+End Sub
+Sub TwiceIt(ByRef n As Double)
+    n = n * 2
+End Sub
+Sub GrowIt(list() As TPoint)
+    ReDim Preserve list(1 To UBound(list) + 1)
+    list(UBound(list)).X = 99
+End Sub
+Sub FillIt(list() As String)
+    list(0) = "filled"
+End Sub
+Function Steps() As Double
+    Static at As TPoint
+    at.X = at.X + 1
+    Steps = at.X
+End Function
+Sub Lengthen(ByRef text As String)
+    text = text & "xyz"
+    seenText = text
+End Sub
+Function Told2(ByVal n As Long) As Long
+    seenText = seenText & n
+    Told2 = n
+End Function
+'''
+T("TType", "ty_basic", "Dim a As TPoint, b As TPoint", "N: a.X", "a.X = 1.5", "a.Y = 2", "b = a", "b.X = 7", 'S: a.X & "," & b.X & "," & b.Y', "kept.X = 3", "a = kept", "kept.X = 4", 'S: a.X & "," & kept.X',
+  "b = MakePoint(5, 6)", 'S: b.X & "," & b.Y', "ShiftIt a, 10", "N: a.X", "TwiceIt a.X", "N: a.X", "TwiceIt (a.X)", "N: a.X", "S: Steps & Steps & Steps", "a = a", "N: a.X")
+T("TType", "ty_fields", "Dim s As TShape", "S: s.Label", "V: s.Made", "V: s.Ready", "V: s.Extra", "V: s.Parts Is Nothing", "V: s.Count", 'S: TypeName(s.Tags) & TypeName(s.Count)', "s.Count = 2.5", "N: s.Count",
+  "E: s.Count = 40000", 'E: s.Count = "abc"', "N: s.Count", 's.Made = "2024-01-05"', "V: s.Made", "E: s.Parts.Add 1", "N: UBound(s.Corners)")
+T("TType", "ty_nested", "Dim s As TShape, t As TShape, a As TPoint, i As Long", "a.X = 1", "a.Y = 2", "s.Corners(2) = a", "s.Corners(2).Y = 5", "s.Centre = MakePoint(3, 4)", "ReDim s.Tags(2)", 's.Tags(1) = "one"', "t = s",
+  "t.Corners(2).X = 100", 't.Tags(1) = "changed"', "t.Centre.X = 200", 'S: s.Corners(2).X & "," & s.Corners(2).Y & "," & a.Y & "," & s.Tags(1) & "," & s.Centre.X',
+  'S: t.Corners(2).X & "," & t.Tags(1) & "," & t.Centre.X', "ShiftIt s.Corners(2), 10", "TwiceIt s.Corners(2).Y", 'S: s.Corners(2).X & "," & s.Corners(2).Y', "FillIt s.Tags", "S: s.Tags(0) & t.Tags(0)",
+  "ReDim Preserve s.Tags(4)", 'S: UBound(s.Tags) & s.Tags(1) & UBound(t.Tags)', "Erase s.Tags", "E: i = UBound(s.Tags)", "Erase s.Corners", "N: s.Corners(2).X", "E: s.Corners(4).X = 1", "a = s.Corners(1)", "a.X = 6",
+  "N: s.Corners(1).X", "N: t.Corners(2).X")
+T("TType", "ty_lists", "Dim list() As TPoint, other() As TPoint, i As Long, total As Double", "ReDim list(1 To 2)", "list(1) = MakePoint(1, 2)", "list(2).X = 4", "GrowIt list", 'S: UBound(list) & "," & list(1).Y & "," & list(3).X',
+  "other = list", "other(1).X = 50", 'S: list(1).X & "," & other(1).X & "," & UBound(other)', "other = MakeList(4)", 'S: UBound(other) & "," & other(4).X', "list(2) = other(4)", "other(4).X = 0", "N: list(2).X", "ReDim Preserve list(1 To 5)",
+  'S: list(3).X & "," & list(5).X', "ReDim list(1 To 2)", "N: list(1).X", "For i = LBound(other) To UBound(other)", "total = total + other(i).X", "Next i", "N: total", "grid(1, 2).X = 8", "grid(2, 1) = grid(1, 2)",
+  'S: grid(2, 1).X & "," & grid(2, 2).X', "E: list(3).X = 1", "Erase list", "E: i = UBound(list)", "Erase grid", "N: grid(1, 2).X")
+T("TType", "ty_with", "Dim s As TShape, list(1 To 2) As TPoint, i As Long", "i = 1", "With list(i)", ".X = 8", "i = 2", ".Y = .X + 1", "ShiftIt list(1), 1", 'S: .X & "," & .Y', "End With", 'S: list(1).X & "," & list(1).Y & "," & list(2).Y', "With s",
+  '.Label = "L"', '.Code = "abc"', "With .Centre", ".X = .X + 1", "End With", ".Corners(2).X = 3", "ReDim .Tags(1)", '.Tags(1) = "t"', "S: .Label & .Code & .Centre.X & .Corners(2).X & .Tags(1)", ".Label = .Label & .Code", "S: .Label & \"|\"", "End With",
+  "With list(2)", "list(2) = list(1)", "N: .X", "End With")
+T("TType", "ty_objects", "Dim s As TShape, t As TShape", f"{S('G3', 'CollData')}.Value = 12", "Set s.Parts = New Collection", "s.Parts.Add 5", "t = s", "t.Parts.Add 6", "N: s.Parts.Count", "V: s.Parts Is t.Parts", "Set t.Parts = Nothing", "N: s.Parts.Count", "s.Extra = Array(1, 2)",
+  "s.Extra(0) = 9", "t = s", "t.Extra(0) = 10", 'S: s.Extra(0) & "," & t.Extra(0)', "Set s.Extra = New KNode", 's.Extra.Tag = "node"', "t = s", 't.Extra.Tag = "both"', "S: s.Extra.Tag", "S: TypeName(s.Extra)", "E: Set s.Parts = s.Extra",
+  f"s.Extra = {S('G3', 'CollData')}", "S: TypeName(s.Extra)", f"Set s.Extra = {S('G3', 'CollData')}", "S: TypeName(s.Extra)", "N: t.Parts.Count")
+# String * n: always n characters, cut or filled up
+T("TType", "ty_text", "Dim s As TShape, word As String * 4, u As String", "N: Len(word)", "N: Asc(word)", "N: Len(s.Code) + Len(s.Pad)", "N: Asc(s.Pad)", 'word = "ab"', 'S: word & "|"', 'V: word = "ab"', 'V: word = "ab  "', 'word = "abcdefgh"', "S: word", "u = word",
+  "N: Len(u)", 'word = ""', 'S: word & "|"', "s.Code = 12", 'S: s.Code & "|"', "S: TypeName(word) & VarType(s.Code)", 'S: Trim(s.Code) & "|" & UCase(word) & "|"', 'V: word = ""')
+T("TType", "ty_textref", "Dim word As String * 4, s As TShape, words(1 To 2) As String * 3", 'word = "ab"', "Lengthen word", "S: seenText & \"|\"", 'S: word & "|"', 's.Code = "a"', "Lengthen s.Code", 'S: seenText & "|" & s.Code & "|"', 'Mid(word, 2, 1) = "Q"', 'S: word & "|"',
+  "N: Len(words(1))", 'words(1) = "q"', 'S: words(1) & "|"', 'words(2) = "qwerty"', "S: words(2)")
+T("TType", "ty_errors", "Dim a As TPoint, list(1 To 2) As TPoint, x As Variant", "a.X = 5", *told('a.X = "abc"'), "N: a.X", *told("a.X = 1 / 0"), "N: a.X", *told("x = list(3).X"), *told("list(0) = a"), 'a.Y = "2.5"', "N: a.Y", *told("a.X = Null"), 'seenText = ""',
+  "list(Told2(1)).X = Told2(2)", "S: seenText")
+
+# Not here, for Excel does not compile them: a module with MakePoint(5, 6).Y and With MakePoint(5, 6), one with
+# (New KMade).Number, and a class whose NewEnum is As IUnknown, a type of a library this workbook does not refer to.
+MODULE_HEADERS["TOptional"] = "Option Explicit\n"
+T("TOptional", "po_optional", "Dim r As New KNotes, o As Object", 'r.Note(4) = "x"', "S: r.Note(4)", 'r.Note(5, 6) = "y"', "S: r.Note(8, 9)", "Set o = r", 'o.Note(1) = "z"', "S: o.Note(1)", 'o.Note(2, 3) = "w"', "S: o.Note(2, 3)")
+T("TOptional", "po_named", "Dim r As New KNotes, o As Object", "Set o = r", 'r.Note(part:=2, para:=1) = "n"', "S: r.Note(1)", 'o.Note(part:=5, para:=6) = "m"', "S: o.Note(part:=3, para:=4)")
+class_module("KWords", '''Option Explicit
+Private words As Collection
+Private Sub Class_Initialize()
+    Set words = New Collection
+    words.Add "one"
+    words.Add "two"
+End Sub
+Public Property Get NewEnum() As Variant
+Attribute NewEnum.VB_UserMemId = -4
+    Set NewEnum = words.[_NewEnum]
+End Property
+Public Sub Add(ByVal word As String)
+    words.Add word
+End Sub
+''')
+MODULE_HEADERS["TEach"] = "Option Explicit\n"
+T("TEach", "ea_words", "Dim w As New KWords, x As Variant, y As Variant, text As String, o As Object", "For Each x In w", 'text = text & x & ","', "Next x", "S: text", 'w.Add "three"', 'text = ""',
+  "For Each x In w", "For Each y In w", 'If x = y Then text = text & x & ","', "Next y", "Next x", "S: text", "Set o = w", 'text = ""', "For Each x In o", "text = text & x", "Next x", "S: text")
+MODULE_HEADERS["TEach"] += '''
+Function Walked(ByVal o As Object) As String
+    Dim x As Variant
+    On Error GoTo Failed
+    For Each x In o
+        Walked = Walked & "in"
+    Next x
+    Exit Function
+Failed:
+    Walked = Walked & Err.Number & "|" & Err.Description
+    Resume Done
+Done:
+End Function
+'''
+T("TEach", "ea_none", "S: Walked(New KNode)", "S: Walked(New KRoster)", "S: Walked(New KWords)", "S: Walked(Nothing)")
+
+# which comes first, the value or what stands left of the =, where a procedure runs on both sides
+MODULE_HEADERS["TOrder"] = '''Option Explicit
+Private seen As String
+Function Noted(ByVal n As Long) As Long
+    seen = seen & n
+    Noted = n
+End Function
+Function NodeOf(ByVal n As Long) As KNode
+    seen = seen & n
+    Set NodeOf = New KNode
+End Function
+Function PointOf(ByVal n As Long) As TPoint
+    seen = seen & n
+    PointOf.X = n
+End Function
+'''
+T("TOrder", "or_members", "Dim r As New KRoster, team(1 To 3) As New KNode, late(1 To 3) As Object, o As Object, c As New Collection", "Set late(1) = New KNode", "Set o = r", "r.Note(Noted(1), Noted(3)) = Noted(2)", "S: seen", 'seen = ""',
+  "team(Noted(1)).Tag = Noted(2)", "S: seen", 'seen = ""', "late(Noted(1)).Tag = Noted(2)", "S: seen", 'seen = ""', "Set r.Item(Noted(1)) = NodeOf(2)", "S: seen", 'seen = ""', "Set o.Item(Noted(3)) = NodeOf(2)", "S: seen", 'seen = ""',
+  "Set team(Noted(1)).NextOne = NodeOf(2)", "S: seen", 'seen = ""', "c.Add r", "c(Noted(1)).Note(Noted(3), Noted(4)) = Noted(2)", "S: seen")
+T("TOrder", "or_lists", "Dim loose(1 To 3) As Variant, held As Variant, nodes(1 To 3) As KNode, spots(1 To 3) As TPoint, whole(1 To 3) As Long", "held = Array(5, 6, 7)", "held(Noted(1)) = Noted(2)", "S: seen", 'seen = ""',
+  "Set loose(Noted(1)) = NodeOf(2)", "S: seen", 'seen = ""', "Set nodes(Noted(1)) = NodeOf(2)", "S: seen", 'seen = ""', "spots(Noted(1)) = PointOf(2)", "S: seen", 'seen = ""', "whole(Noted(1)) = Noted(2)", "S: seen", 'seen = ""',
+  f"{S('G1', 'CollData').rpartition('.')[0]}.Cells(Noted(1), Noted(7)).Value = Noted(2)", "S: seen", 'seen = ""', f"{S('G1', 'CollData').rpartition('.')[0]}.Cells(Noted(1), Noted(7)) = Noted(2)", "S: seen", 'seen = ""')
+# what a For Each leaves in its variable
+MODULE_HEADERS["TLoopVar"] = "Option Explicit\n"
+T("TLoopVar", "lv_after", "Dim cell As Range, ws As Worksheet, o As Object, v As Variant, node As KNode, c As New Collection, none As New Collection", f"For Each cell In {S('G1:G3', 'CollData')}", "Next cell", "V: cell Is Nothing",
+  "For Each ws In ThisWorkbook.Worksheets", 'If ws.Name = "CollData" Then Exit For', "Next ws", "S: ws.Name", "For Each ws In ThisWorkbook.Worksheets", "Next ws", "V: ws Is Nothing", "For Each o In ThisWorkbook.Worksheets", "Next o", "V: o Is Nothing",
+  "c.Add New KNode", "c.Add New KNode", "For Each v In c", "Next v", "S: TypeName(v)", "For Each v In Array(5, 6)", "Next v", "S: TypeName(v)", f"For Each v In {S('G1:G3', 'CollData')}", "Next v", "S: TypeName(v)", "For Each node In c", "Exit For", "Next node",
+  "V: node Is c(1)", "For Each node In none", "Next node", "V: node Is Nothing", "v = 7", "For Each v In none", "Next v", "S: TypeName(v)", "For Each v In c", "Exit For", "Next v", "S: TypeName(v)")
+T("TLoopVar", "lv_new", "Dim crew(1 To 2) As New KMade, more() As New KMade, kits(1) As New Collection", "MadeCount = 0", "V: crew(1) Is Nothing", "N: MadeCount",
+  "ReDim more(1 To 2)", "N: more(2).Number", "ReDim Preserve more(1 To 3)", "N: more(2).Number", "N: more(3).Number", "Set more(2) = Nothing", "N: more(2).Number", "Erase crew", "N: crew(1).Number", "kits(1).Add 5", "N: kits(1).Count + kits(0).Count", "N: UBound(crew)")
+T("TLoopVar", "lv_newall", "Dim crew(1 To 2) As New KMade, v As Variant, text As String", "MadeCount = 0", "For Each v In crew", "text = text & TypeName(v)", "Next v", "S: text", "N: MadeCount", "v = crew", "S: TypeName(v(1))", "N: MadeCount")
+# an object given to a Property Let without Set, as the property finds it
+class_module("KTaker", '''Option Explicit
+Public Report As String
+Public Data As Variant
+Public Property Let Thing(ByVal given As Variant)
+    Report = Report & "[" & IsObject(given) & TypeName(given) & "]"
+End Property
+''')
+MODULE_HEADERS["TGiven"] = '''Option Explicit
+Private report As String
+Property Let Taken(ByVal given As Variant)
+    report = report & "[" & IsObject(given) & TypeName(given) & "]"
+End Property
+'''
+T("TGiven", "gi_object", "Dim t As New KTaker, o As Object, node As Object", f"{S('G3', 'CollData')}.Value = 12", "Set o = t", "Set node = New KNode", f"t.Thing = {S('G3', 'CollData')}", "S: t.Report", *told("t.Thing = node"), "S: t.Report", f"o.Thing = {S('G3', 'CollData')}", "S: t.Report",
+  f"Taken = {S('G3', 'CollData')}", "S: report", *told("Taken = node"), "S: report")
+# more of what an object found at run time answers, and one that no default member gives a value
+T("TGiven", "gi_late", "Dim o As Object, x As Variant", "Set o = New KNode", *told("o.Bump = 5"), *told("Set o.Bump = o"), *told("o.Tag"), *told("x = IsNull(o)"), "V: x", *told("x = IsNumeric(o)"), "V: x", *told("x = IsDate(o)"), "V: x", *told("x = IsError(o)"), "V: x",
+  "Set o = New KBox", *told("x = o.Secret(1)"), *told("o.Twice(1, 2) = 5"))
+# an item of the array a public variable holds, in a module of its own should Excel not compile it
+MODULE_HEADERS["TItem"] = "Option Explicit\n"
+T("TItem", "it_public", "Dim t As New KTaker, x As Variant", "t.Data = Array(1, 2, 3)", *told("x = t.Data(1)"), "V: x", f"Set t.Data = {S('G3', 'CollData')}", "S: t.Data(1, 1).Address")
+# Err once a procedure that dealt with an error is over
+MODULE_HEADERS["TLeft"] = '''Option Explicit
+Private zero As Long
+Function Shrug() As Long
+    On Error Resume Next
+    Shrug = 1 / zero
+End Function
+Sub Calm()
+    zero = 0
+End Sub
+Sub Ready()
+    On Error GoTo Failed
+    zero = 0
+    Exit Sub
+Failed:
+    zero = 0
+End Sub
+Sub Ended()
+    On Error GoTo Failed
+    zero = 1 / zero
+Failed:
+End Sub
+Sub Left1st()
+    On Error GoTo Failed
+    zero = 1 / zero
+Failed:
+    Exit Sub
+End Sub
+Sub Resumed()
+    On Error GoTo Failed
+    zero = 1 / zero
+    Exit Sub
+Failed:
+    Resume Next
+End Sub
+Property Let Eased(ByVal given As Long)
+    On Error GoTo Failed
+    zero = 1 / zero
+Failed:
+End Property
+'''
+T("TLeft", "le_err", "Dim n As Long, x As Variant", "n = Shrug()", "X: Err.Number", "Err.Clear", "x = 1 / n", "Calm", "X: Err.Number", "x = 1 / n", "Ready", "X: Err.Number", "x = 1 / n", "Ended", "X: Err.Number", "x = 1 / n", "Left1st", "X: Err.Number",
+  "x = 1 / n", "Resumed", "X: Err.Number", "x = 1 / n", "Eased = 5", "X: Err.Number", "x = 1 / n", "n = Shrug()", "X: Err.Number")
+# a sheet's own procedures through a variable that holds the sheet
+MODULE_HEADERS["TSheetOwn"] = "Option Explicit\n"
+T("TSheetOwn", "so_late", "Dim o As Object, n As Long, x As Variant", "Set o = ThisWorkbook.Worksheets(1)", "n = 4", "N: o.Grown(n)", "N: n", "o.SetArea 5", "N: Sheet1.Area", "o.SetArea more:=3, given:=4", 'N: ThisWorkbook.Sheets("Out").Area', 'ThisWorkbook.Worksheets("Out").Area = 20', "N: Sheet1.Area",
+  *told("x = o.Grown"), *told("x = o.Grown(1, 2)"), "S: o.Title")
+T("TSheetOwn", "so_wrong", "Dim o As Object, x As Variant", "Set o = ThisWorkbook.Worksheets(1)", *told("x = o.Area(1)"), *told("o.Title = 5"), *told("x = o.mArea"), *told("o.Grown = 5"))
+# what a number keeps when the division it was to take fails (TType ty_errors 4 has no answer from Excel)
+MODULE_HEADERS["TDivide"] = '''Option Explicit
+Function Halved(ByVal by As Double) As Double
+    On Error Resume Next
+    Halved = 5
+    Halved = 1 / by
+End Function
+'''
+T("TDivide", "dv_kept", "Dim d As Double, s As Single, n As Long, z As Double, v As Variant, list(1 To 2) As Double, p As TPoint", "d = 5", *told("d = 1 / z"), "S: CStr(d)", "V: d > 1E+300", "d = 5", "d = 1 / 0", "S: CStr(d)",
+  "d = 5", "d = z / z", "S: CStr(d)", "d = 5", "d = n / n", "S: CStr(d)", "d = 5", "d = 1 / z + 1", "S: CStr(d)", "d = 5", "v = 0", "d = 1 / v", "S: CStr(d)", "s = 5", "s = 1 / z", "S: CStr(s)", "n = 5", "n = 1 / z", "N: n",
+  "v = 5", "v = 1 / z", "S: CStr(v)", "list(1) = 5", "list(1) = 1 / z", "S: CStr(list(1))", "p.X = 5", "p.X = 1 / z", "S: CStr(p.X)", "S: CStr(Halved(0))")
+T("TDivide", "dv_cell", "Dim d As Double, z As Double", f"{S('G2', 'CollData')}.Value = 7", "d = 5", "d = 1 / z", *told(f"{S('G2', 'CollData')}.Value = d"), f"S: {S('G2', 'CollData')}.Text", f"{S('G2', 'CollData')}.Value = 0", "d = 5", f"d = 1 / {S('G2', 'CollData')}.Value", "S: CStr(d)",
+  "d = 5", "d = 1 / z", "S: CStr(d - d)", "V: d = d", *told("d = d + 1"), "S: CStr(d)")
+
+# the same division inside something else, into other variables, and numbers too large (TDivide's macros go on from it)
+MODULE_HEADERS["TDivideIn"] = '''Option Explicit
+Dim mKept As Double
+Public Const DwMost As Long = 9
+Static Function Counted() As Long
+    Dim n As Long
+    n = n + 1
+    Counted = n
+End Function
+Function HalfOf(ByVal given As Double) As Double
+    HalfOf = given / 2
+End Function
+Function HalfRef(given As Double) As Double
+    HalfRef = given / 2
+End Function
+Function NoneOf() As Double
+    NoneOf = 0
+End Function
+Function State(ByVal d As Variant) As String
+    State = IIf(d = 5, "kept", IIf(d > 1E+300, "endless", IIf(d < -1E+300, "minus", "other")))
+End Function
+Function InOwn(ByVal z As Double) As String
+    Dim said As String
+    On Error Resume Next
+    said = OwnIs(z)
+    InOwn = said & "/" & Err.Number
+End Function
+Function OwnIs(ByVal z As Double) As Double
+    On Error Resume Next
+    OwnIs = 5
+    OwnIs = 1 / z
+    mKept = IIf(OwnIs = 5, 1, IIf(OwnIs > 1E+300, 2, 3))
+    OwnIs = 7
+End Function
+Function InStatic(ByVal z As Double) As String
+    Static held As Double
+    On Error Resume Next
+    held = 5
+    held = 1 / z
+    InStatic = IIf(held = 5, "kept", IIf(held > 1E+300, "endless", "other"))
+    Err.Clear
+End Function
+Sub IntoRef(target As Double, ByVal z As Double)
+    On Error Resume Next
+    target = 1 / z
+End Sub
+Function InModule(ByVal z As Double) As String
+    On Error Resume Next
+    mKept = 5
+    mKept = 1 / z
+    InModule = IIf(mKept = 5, "kept", IIf(mKept > 1E+300, "endless", "other"))
+    Err.Clear
+End Function
+'''
+def DV(name, *of, target="d"):
+    asks = [line for e in of for line in (f"{target} = 5", f"{target} = {e}", f'S: IIf({target} = 5, "kept", IIf({target} > 1E+300, "endless", IIf({target} < -1E+300, "minus", "other")))')]
+    T("TDivideIn", "dw_" + name, "Dim d As Double, z As Double, v As Variant, n As Long, c As Currency, b As Byte, i As Integer, w As Object, s As Single, t As Date, u As Double", 'Set w = Sheets("ShA")', "v = 1", "z = 0", "u = 1E+308", *asks, "w.Cells.Clear")
+DV("inside", "Round(1 / z, 2)", "Abs(1 / z)", "CDbl(1 / z)", "Int(1 / z)", "Sqr(1 / z)", "IIf(z = 0, 0, 1 / z)", "IIf(True, 1 / z, 2)", "Val(1 / z)", "Fix(1 / z)", "HalfOf(1 / z)", "HalfRef(1 / z)", "(1 / z)", "CVar(1 / z)", "Round(z / z, 2)", "CSng(1 / z)")
+DV("number", "Exp(1 / z)", "Log(1 / z)", "Sgn(1 / z)", "CLng(1 / z)", "CCur(1 / z)", "CStr(1 / z)", "Choose(1, 1 / z)", "Switch(True, 1 / z)", "Format(1 / z)", "Exp(-1 / z)")
+DV("sheet", "WorksheetFunction.Round(1 / z, 2)", "Application.Sum(1 / z)", "WorksheetFunction.Max(1 / z, 1)", "1 / WorksheetFunction.Sum(w.Range(\"A1:A3\"))", "1 / Application.Sum(w.Range(\"A1:A3\"))", '1 / w.Range("A1").Value', 'w.Range("A1").Value / z', '1 / w.Range("A1").Column * (1 / z)', "1 / WorksheetFunction.Count(w.Range(\"A1:A3\"))", "Round(1 / WorksheetFunction.Sum(w.Range(\"A1:A3\")), 2)")
+DV("sums", "1 / z + v", "v + 1 / z", "1 / z - 1 / z", "1 / -z", "-(1 / z)", "1 / z * 0", "100 * (1 / z)", "(1 / z) / 2", "2 / (1 / z)", "(1 / z) ^ 2", "1 / z ^ 2", "(1 / z) \\ 1", "1 / z * z", "z / z * 2", "-1 / z")
+DV("by", '1 / CLng("0")', '1 / Len("")', "1 / CDbl(0)", "1 / (v - 1)", '1 / Val("x")', "1 / n", "1 / c", "1 / b", "1 / i", "1 / s", "1 / NoneOf()", "n / n", "c / c", "5 \\ n", "5 Mod n")
+DV("large", "u * 10", "u + u", "u ^ 4", "Exp(u)", "-u * 10", "-u - u", "u / 0.01", "Sqr(-u)", "Log(z)", "(n + 100000) * 100000", "(z - 8) ^ 0.5", 'CDbl("x")', "z ^ -1", "u * 10 + 1", "Round(u * 10, 2)")
+DV("single", "1 / z", "u", "u * 10", "CSng(u)", "1 / n", "1 / s", "Round(1 / z, 2)", "-1 / z", target="s")
+DV("date", "1 / z", "1 / n", "Round(1 / z)", target="t")
+DV("money", "1 / z", "1 / n", "u", target="c")
+class_module("KHeld", """Option Explicit
+Public Size As Double
+Private mOwn As Double
+Function OwnAfter(ByVal z As Double) As Double
+    On Error Resume Next
+    mOwn = 5
+    mOwn = 1 / z
+    OwnAfter = IIf(mOwn = 5, 1, IIf(mOwn > 1E+300, 2, 3))
+    Size = 5
+    Size = 1 / z
+    OwnAfter = OwnAfter + IIf(Size = 5, 10, IIf(Size > 1E+300, 20, 30))
+    Me.Size = 5
+    Me.Size = 1 / z
+    OwnAfter = OwnAfter + IIf(Size = 5, 100, IIf(Size > 1E+300, 200, 300))
+    Err.Clear
+End Function
+""")
+AFTER = 'S: IIf(e = 5, "kept", IIf(e > 1E+300, "endless", IIf(e < -1E+300, "minus", "other")))'
+def DA(name, *lines):  # what follows, d holding an infinity
+    asks = [line for e in lines for line in ("e = 5", f"E: e = {e}", AFTER)]
+    T("TDivideIn", "dw_" + name, "Dim d As Double, z As Double, v As Variant, e As Double, u As Double, k As New KHeld, p As TPoint", "d = 1 / z", "u = 1E+308", "v = d", *asks)
+DA("undefined", "d - d", "d * 0", "d / d")
+DA("next", "d + 1", "z - d", "-d", "Int(d)", "Fix(d)")
+DA("next2", "CDbl(d)", "Round(d, 2)", "d + d", "z / d", "d ^ 2", "IIf(True, d, 1)")
+DA("mixed", "v + 1", "v - v", "v * 2", "d + v", "-v", "Abs(v)", "v")
+DA("mixed2", "Int(v)", "1 / v", "v / 2", "Sqr(d)", "Exp(d)", "CSng(d)", "d * v")
+T("TDivideIn", "dw_nan", "Dim d As Double, z As Double, e As Double, v As Variant, w As Object", 'Set w = Sheets("ShA")', "d = z / z", "Err.Clear", "V: d = d", "V: d <> d", "V: d <> 5", "V: d >= 5", "V: d <= 5", "V: d > 5", "V: Not (d < 5)", 'E: w.Range("A1").Value = d', 'S: w.Range("A1").Text', "E: e = d + 1", "V: e = 1", "E: v = d", "V: IsNumeric(d)", "V: 5 = d", "V: 5 < d", "w.Cells.Clear")
+T("TDivideIn", "dw_fields", "Dim z As Double, k As New KHeld, p As TPoint, o As Object, held As Collection", "k.Size = 5", "k.Size = 1 / z", 'S: IIf(k.Size = 5, "kept", IIf(k.Size > 1E+300, "endless", "other"))', "p.X = 5", "With p", ".X = 1 / z", "End With", 'S: IIf(p.X = 5, "kept", IIf(p.X > 1E+300, "endless", "other"))',
+  "Set o = k", "k.Size = 5", "o.Size = 1 / z", 'S: IIf(k.Size = 5, "kept", IIf(k.Size > 1E+300, "endless", "other"))', "k.Size = 5", "With k", ".Size = 1 / z", "End With", 'S: IIf(k.Size = 5, "kept", IIf(k.Size > 1E+300, "endless", "other"))')
+ZEROS = ['Set w = Sheets("ShA")', 'w.Range("A1:A3").Value = 0', 'Set r = w.Range("A1:A3")']
+def DW(name, *of):
+    asks = [line for e in of for line in ("d = 5", f"d = {e}", 'S: IIf(d = 5, "kept", IIf(d > 1E+300, "endless", "other"))')]
+    T("TDivideIn", "dw_" + name, "Dim d As Double, z As Double, w As Worksheet, r As Range, k As New KHeld, n As Long", *ZEROS, *asks, "w.Cells.Clear")
+DW("found", *(f"1 / WorksheetFunction.{f}" for f in ("Max(r)", "Min(r)", "CountIf(r, 7)", "SumIf(r, 7)", "SumProduct(r)", "Average(r)", "Median(r)", "Large(r, 1)", "Small(r, 1)", "Product(r)", "VLookup(0, r, 1, False)", "Index(r, 1)", "CountBlank(r)", "StDev(r)", "Subtotal(9, r)")))
+DW("found2", "1 / WorksheetFunction.SumIfs(r, r, 7)", "1 / WorksheetFunction.CountIfs(r, 7)", "1 / WorksheetFunction.Round(0, 2)", "1 / WorksheetFunction.RoundUp(0, 0)", '1 / WorksheetFunction.CountA(w.Range("B1:B3"))', "1 / Application.WorksheetFunction.Sum(r)", "1 - 3 / WorksheetFunction.Sum(r)",
+  "1 / z + Round(3.3, 0)", "1 / z + n", "Round(3.3, 0) + 1 / z", "1 / z + WorksheetFunction.Sum(r)", "WorksheetFunction.Sum(r) + 1 / z", "(1 / z > 5)")
+DW("calls", "1 / z + HalfOf(4)", "HalfOf(4) + 1 / z")
+T("TDivideIn", "dw_errs", "Dim d As Double, z As Double, v As Variant, u As Double, n As Long", "v = 1", "u = 1E+308", *(line for e in ("1 / z - 1 / z", "z / z", "1 / z * 0", "z / z * 2", "1 / -z", "100 * (1 / z)", "Round(1 / z, 2)", "IIf(z = 0, 0, 1 / z)", "1 / z + v", "1 / z + Round(3.3, 0)", "u * 10", "Exp(u)", "1 / z + z / z", "Round(z / z, 2)", "Sqr(1 / z)") for line in (f"d = {e}", "X: Err.Number", "Err.Clear")))
+T("TDivideIn", "dw_own", "Dim k As New KHeld, z As Double", "N: k.OwnAfter(0)", "N: k.OwnAfter(2)", "TDivideIn.mKept = 5", "TDivideIn.mKept = 1 / z", 'S: IIf(mKept = 5, "kept", IIf(mKept > 1E+300, "endless", "other"))', "N: Counted()", "N: Counted()", "N: TDivideIn.DwMost", "TDivideIn.mKept = TDivideIn.mKept / 2", "N: IIf(TDivideIn.mKept > 1E+300, 1, 2)")
+T("TDivideIn", "dw_held", "Dim d As Double, x As String", "S: InModule(0)", "S: InStatic(0)", "x = InOwn(0)", "N: mKept", "S: x", "d = 5", "IntoRef d, 0", 'S: IIf(d = 5, "kept", IIf(d > 1E+300, "endless", "other"))', "S: State(3)", "S: InModule(2)", "S: InStatic(2)")
+T("TDivideIn", "dw_after", "Dim d As Double, z As Double, v As Variant, n As Long, s As Single, e As Double, w As Object", 'Set w = Sheets("ShA")', "d = 1 / z", "Err.Clear", "n = 4", "E: n = d", "N: n", "v = 5", "E: v = d", "S: TypeName(v)", "V: v > 1E+300", "V: v = d", "E: s = d", "V: s > 1E+30", "E: e = Round(d, 2)", "V: e > 1E+300",
+  "E: e = d / 2", "V: e > 1E+300", "e = 5", "E: e = 1 / d", "V: e = 0", "V: IsNumeric(d)")
+T("TDivideIn", "dw_later", "Dim d As Double, z As Double, v As Variant, e As Double, w As Object, i As Integer", 'Set w = Sheets("ShA")', "d = 1 / z", "Err.Clear", "V: Not (d > 5)", "i = 1", "If d Then i = 2", "N: i", "If d > 100 Then i = 3", "N: i", 'E: w.Range("A1").Value = d', 'S: w.Range("A1").Text', 'E: w.Range("A2").Value = d * 2', 'S: w.Range("A2").Text',
+  'E: w.Range("A3").Value = Round(d, 2)', 'S: w.Range("A3").Text', "v = d", 'E: w.Range("A4").Value = v', 'S: w.Range("A4").Text', "E: e = Abs(d)", "V: e > 1E+300", "V: WorksheetFunction.Max(d, 1) > 1E+300", "E: e = WorksheetFunction.Sum(d, 1)", "w.Cells.Clear")
 
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 

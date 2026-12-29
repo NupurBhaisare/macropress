@@ -43,10 +43,11 @@ and hand back the result. It works just as well in a script, a scheduled job or 
 - **Converts the VBA to readable Python**, one function per procedure, with each VBA line kept as a comment above
   its translation.
 - **Runs it against a model of the workbook**: `Range`, `Cells`, `End(xlUp)`, `CurrentRegion`, `Offset`, `Resize`,
-  `Insert` and `Delete`, `Copy`, `Cut` and `PasteSpecial`, `FillDown` and `AutoFill`, `Sort`, `RemoveDuplicates`, `AutoFilter`, `ClearContents`, number formats,
-  sheet protection and hidden sheets, sheets added, moved and deleted, tables, named ranges, formulas (A1 or R1C1 style, arrays and spills) that
-  recalculate when their inputs change, `WorksheetFunction`, and VBA's own rules: Variant conversions, banker's rounding, error numbers,
-  `On Error`. The full list is in [docs/supported.md](docs/supported.md).
+  `Insert` and `Delete`, `Copy`, `Cut` and `PasteSpecial`, `FillDown` and `AutoFill`, `Sort`, `RemoveDuplicates`,
+  `AutoFilter`, `ClearContents`, number formats, sheet protection and hidden sheets, sheets added, moved and deleted,
+  tables, named ranges, formulas (A1 or R1C1 style, arrays and spills) that recalculate when their inputs change,
+  `WorksheetFunction`, and VBA's own rules: Variant conversions, banker's rounding, error numbers, `On Error`. The
+  full list is in [docs/supported.md](docs/supported.md).
 - **Answers the questions macros ask**: answers to `MsgBox` and `InputBox` come from the command line, and `Now`,
   `Date` and `Timer` run on a clock you can fix, so a run can be repeated exactly.
 - **Saves a copy and never writes to the original**: only the sheets the macros changed are rewritten. Everything
@@ -63,7 +64,7 @@ MacroPress covers macros that move and compute data. It stops, at the line and w
 - copies sheets, or uses charts or pivot tables;
 - opens or saves other workbooks, reads or writes files, sends mail, or calls Windows through `Declare` or
   `CreateObject`;
-- uses `Scripting.Dictionary`, class modules, UserForms or user-defined types (VBA's own `Collection` is modelled);
+- uses `Scripting.Dictionary` or UserForms (VBA's own `Collection`, class modules and user-defined types are modelled);
 - writes text that Excel would read as a date or a time by the machine's regional settings (`"1/2"`, `"Jan 5"`).
 
 Event procedures (`Worksheet_Change`, `Workbook_Open`) do not run; the report says when a workbook has them.

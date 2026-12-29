@@ -63,6 +63,14 @@ class New:
     type_name: str
 
 
+@dataclass
+class TypeOf:
+    """TypeOf x Is Person"""
+
+    expr: Any
+    type_name: str
+
+
 # --- statements (every statement carries its source line) -----------------
 
 
@@ -88,6 +96,8 @@ class VarDecl:
     dynamic: bool = False  # Dim a() As ...
     type_name: str = "variant"
     is_new: bool = False
+    with_events: bool = False
+    holder: Any = None  # ReDim p.items(3): p, whose field it is
 
 
 @dataclass
@@ -202,7 +212,7 @@ class Resume:
 
 @dataclass
 class Erase:
-    names: list[str]
+    names: list  # each a variable's name, or a Member: a field of a Type
     line: int = 0
 
 
@@ -253,8 +263,10 @@ class Procedure:
     scope: str = "Public"
     is_static: bool = False
     return_type: str = "variant"
+    returns_array: bool = False  # As Long()
     line: int = 0
     module: Any = None
+    unread: bool = False  # its text could not be parsed: the body only stops the run
 
 
 @dataclass
@@ -271,16 +283,32 @@ class ProcSource:
     error: Exception | None = None
 
 
-@dataclass
+@dataclass(eq=False)
+class TypeDef:
+    """Type ... End Type"""
+
+    name: str
+    scope: str
+    fields: list[VarDecl]
+    module: Any = field(default=None, repr=False)
+
+
+@dataclass(eq=False)
 class Module:
     name: str
-    kind: str  # standard | document | class
+    kind: str  # standard | document | workbook | class | form
     declarations: list = field(default_factory=list)
-    procedures: dict = field(default_factory=dict)  # lower name -> ProcSource
+    procedures: dict = field(
+        default_factory=dict
+    )  # lower name -> ProcSource; a property's are "name get", "name let"...
     options: list = field(default_factory=list)
     source: str = ""
     externals: dict = field(default_factory=dict)  # lower name -> (name, library) of each Declare
     enums: dict = field(default_factory=dict)  # lower Enum name -> its members' names
-    types: dict = field(default_factory=dict)  # lower name -> name of each Type ... End Type
+    types: dict = field(default_factory=dict)  # lower name -> TypeDef
+    predeclared: bool = False  # VB_PredeclaredId: its name stands for an object of its own
+    member_ids: dict = field(default_factory=dict)  # lower name -> VB_UserMemId: 0 the default member, -4 For Each
+    implements: list = field(default_factory=list)  # the interfaces a class module implements
+    events: list = field(default_factory=list)  # the events it declares
     conditional: bool = False  # it uses #If: read as 64-bit Excel for Windows reads it
     decl_error: str | None = None  # why its declarations could not be read, told when one of its procedures is used

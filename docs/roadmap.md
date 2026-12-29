@@ -568,5 +568,8 @@ ever changed.
 - **UserForms and range pickers** (`Application.InputBox(Type:=8)`) could take answers as `MsgBox` does.
 - **Event procedures** stay as a note in the report. Running `Worksheet_Change` on every write is a decision of its
   own, since it changes results in workbooks that lean on it.
-- **Class modules, `Type`, `Property` procedures**: language work that needs none of the above. It can be done at
-  any point, and all of it can be recorded on a Mac.
+- **Class modules, `Type`, `Property` procedures**: done, recorded from Excel first (54 tests). Left: `Implements`, a class's
+  own events, `WithEvents`, and a `Class_Terminate` that does more than let go of what the class holds (Excel runs it the
+  moment the last reference goes). All of it can be recorded on a Mac.
+- **`Single`**: kept as a Double today, so 0.1 in a Single and then in a cell or a Double is 0.1, where VBA gives
+  0.100000001490116. It needs a kind of number of its own, with the rules for what a sum of a Single and another type is.

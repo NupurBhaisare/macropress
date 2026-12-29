@@ -341,6 +341,9 @@ WORKBOOK_BASE = "0{00020819-0000-0000-C000-000000000046}"
 SHEET_BASE = "0{00020820-0000-0000-C000-000000000046}"
 
 
+CLASS_BASE = "0{FCFB3D2A-A0FA-1068-A738-08002B3371B5}"
+
+
 def document_module(name, base):
     """The source of a document module (ThisWorkbook or a sheet's) with no code of its own."""
     return (
@@ -363,7 +366,7 @@ def _encrypt(project_id, data, seed):
 
 
 def vba_project(modules, project_id):
-    """vbaProject.bin for `modules`, a list of (name, kind, source) with kind "document" or "standard"."""
+    """vbaProject.bin for `modules`, a list of (name, kind, source) with kind "document", "standard" or "class"."""
 
     def record(record_id, data=b""):
         return struct.pack("<HI", record_id, len(data)) + data
@@ -398,7 +401,7 @@ def vba_project(modules, project_id):
             + record(0x0031, struct.pack("<I", 0))  # MODULEOFFSET: the stream holds only the source
             + record(0x001E, struct.pack("<I", 0))  # MODULEHELPCONTEXT
             + record(0x002C, struct.pack("<H", 0xFFFF))  # MODULECOOKIE
-            + record(0x0022 if kind == "document" else 0x0021)  # MODULETYPE
+            + record(0x0021 if kind == "standard" else 0x0022)  # MODULETYPE
             + record(0x002B)  # terminator
         )
     dir_stream = info + listing + record(0x0010)
@@ -409,6 +412,7 @@ def vba_project(modules, project_id):
     project = [f'ID="{project_id}"']
     project += [f"Document={name}/&H00000000" for name, kind, _ in modules if kind == "document"]
     project += [f"Module={name}" for name, kind, _ in modules if kind == "standard"]
+    project += [f"Class={name}" for name, kind, _ in modules if kind == "class"]
     project += [
         'Name="VBAProject"',
         'HelpContextID="0"',
@@ -608,7 +612,8 @@ def more_styles(formats):
 
 
 def build_workbook(name, spec=None, folder=None):
-    """The .xlsm for example `name`: its sheets and buttons from `spec`, its VBA from the .bas files in its folder.
+    """The .xlsm for example `name`: its sheets and buttons from `spec`, its VBA from the .bas files in its folder. A
+    .cls file there is a class module, or the code of ThisWorkbook or of a sheet (Sheet1, ...), Attribute lines and all.
     A spec may bring more number formats than the examples use, as "styles": see more_styles; and defined names, as
     "names": (name, what it refers to as the file keeps it, whether it is one of the hidden names Excel adds for the
     parameters of a LAMBDA)."""
@@ -618,9 +623,13 @@ def build_workbook(name, spec=None, folder=None):
     styles_xml, styles = more_styles(spec["styles"]) if spec.get("styles") else (STYLES_XML, STYLES)
     modules = [("ThisWorkbook", "document", document_module("ThisWorkbook", WORKBOOK_BASE))]
     modules += [(f"Sheet{i}", "document", document_module(f"Sheet{i}", SHEET_BASE)) for i in range(1, len(sheets) + 1)]
-    for bas in sorted(folder.glob("*.bas")):
-        source = bas.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\n", "\r\n")
-        modules.append((bas.stem, "standard", source))
+    for file in sorted([*folder.glob("*.bas"), *folder.glob("*.cls")], key=lambda file: file.name):
+        source = file.read_text(encoding="utf-8").replace("\r\n", "\n").replace("\n", "\r\n")
+        place = [i for i, (module, _kind, _source) in enumerate(modules) if module == file.stem]
+        if place:
+            modules[place[0]] = (file.stem, "document", source)
+        else:
+            modules.append((file.stem, "standard" if file.suffix == ".bas" else "class", source))
     project_id = f"{{{sum(name.encode()):08X}-0000-4000-8000-{len(name):012X}}}"
 
     strings, parts = {}, {}

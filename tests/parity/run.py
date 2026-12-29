@@ -21,6 +21,7 @@ import workbook  # noqa: E402
 from macropress import codegen, runtime  # noqa: E402
 from macropress.errors import VBAError  # noqa: E402
 from macropress.source import build_project  # noqa: E402
+from macropress.values import XLError  # noqa: E402
 
 NOT_LOOKED_AT = "not looked at"
 
@@ -58,7 +59,9 @@ class Probes:
             status, message = runtime.run_macro(macro, ctx)
             ctx.book.recalc_all()
             cells = ctx.book.find_sheet("Out").rows.get(row, {})
-            out[name] = (status, message, {str(c - 1): cell.value for c, cell in cells.items() if c > 1})
+            # an error in an answer's cell is no answer, as the recording reads it
+            values = {str(c - 1): cell.value for c, cell in cells.items() if c > 1}
+            out[name] = (status, message, {p: x for p, x in values.items() if not isinstance(x, XLError)})
         return out
 
     def _convert(self, module, names):

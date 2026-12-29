@@ -88,6 +88,9 @@
     "T_vb_eval2": {
      "4": "[Integer:3]"
     },
+    "T_cl_extra": {
+     "12": "[Integer:3]"
+    },
     "T_co_each": {
      "5": "[Integer:5;Integer:10;Integer:20;Integer:30;Integer:40;Integer:50;Integer:60;]"
     },
@@ -420,6 +423,9 @@
     "T_ma_formula": {
      "12": "[Variant()]"
     },
+    "T_cl_array": {
+     "3": "[Object()]"
+    },
     "T_co_value": {
      "6": "[Variant()]"
     },
@@ -440,6 +446,9 @@
      "6": "[Variant()]",
      "7": "[Double()]",
      "11": "[Variant()]"
+    },
+    "T_ty_fields": {
+     "7": "[String()Integer]"
     }
    }
   },
@@ -491,6 +500,50 @@
      "6": "[000000001111]"
     }
    }
+  },
+  {
+   "why": "The text of an error that a class's method or property raises (Err.Raise 1000, , \"text\"), as the code that called it reads it in Err.Description. Excel for Mac gives \"Method 'Raise' of object 'KNode' failed\" in its place, and keeps the number, and the text too when Class_Initialize raises it; MacroPress keeps the text, as VBA documents Err.Raise and as macros written for Excel for Windows count on. It was not recorded on Windows.",
+   "tests": {
+    "T_cl_errs": {
+     "3": "[1000|raised 1000]",
+     "4": "[-2147221497|raised -2147221497]"
+    },
+    "T_po_errs": {
+     "1": "[1001|negative]"
+    }
+   }
+  },
+  {
+   "why": "What a Double keeps where the sum it was to take passes 1.8E+308 and On Error lets the macro go on. VBA leaves it infinite, as after a division by zero; MacroPress leaves what it held. (The tenth answer is two whole numbers whose product is too large for a Long: MacroPress gives the number, where VBA stops with error 6.)",
+   "tests": {
+    "T_dw_large": {
+     "1": "[kept]",
+     "2": "[kept]",
+     "4": "[kept]",
+     "5": "[kept]",
+     "6": "[kept]",
+     "7": "[kept]",
+     "10": "[other]",
+     "14": "[kept]"
+    }
+   }
+  },
+  {
+   "why": "Single. MacroPress keeps a Single as a Double, with a Double's digits and range, so one given 1E+308 holds it, where VBA has error 6.",
+   "tests": {
+    "T_dw_single": {
+     "3": "[kept]",
+     "4": "[endless]"
+    }
+   }
+  },
+  {
+   "why": "Exp of a number past 709.78. Excel for Mac gives an infinity and no error; MacroPress stops with error 6, as VBA's documentation says VBA does.",
+   "tests": {
+    "T_dw_errs": {
+     "12": "[6]"
+    }
+   }
   }
  ],
  "refused": {
@@ -539,6 +592,10 @@
   "T_cut_sheets_range": "a cut that moves part of the range 'CT11'!A1:A2 a formula re",
   "T_ddiff1": "DateDiff interval 'q'",
   "T_ddiff2": "DateDiff interval 'ww'",
+  "T_dv_cell": "a Double left infinite, or not a number, by a division by zer",
+  "T_dv_kept": "a Double left infinite, or not a number, by a division by zer",
+  "T_dw_calls": "a Double left infinite, or not a number, by a division by ze",
+  "T_dw_undefined": "a Double left infinite, or not a number, by a division by ze",
   "T_fd_one3": "Find or Replace given datetime datetime.datetime(2024, 1, 5,",
   "T_fd_one4": "what the formula bar shows for FD10!A7, in the number format",
   "T_fd_one7": "the displayed text of FDN!A1: 12,345.00 may not fit its colu",
@@ -586,6 +643,7 @@
   "T_nf_deep2": "reading NX18!C2: a formula whose value could not be calculat",
   "T_nf_deep3": "reading NX18!C3: a formula whose value could not be calculat",
   "T_nf_deep4": "reading NX18!C4: a formula whose value could not be calculat",
+  "T_no_headers": "line 460: a loop or Select header failed under On Error Resu",
   "T_pr_fill": "cutting cells of a protected sheet (unverified)",
   "T_pr_paste_unlocked": "protecting a protected sheet again with other options and an",
   "T_rc_a1": "an A1 reference in a formula written R1C1 style (=A1+1)",
@@ -649,6 +707,7 @@
   "T_sh_colour": "TEXT with the number format '[Color10]0', whose text is not ",
   "T_sh_filter3": "reading '$5.00' as a number: whether VBA takes a currency si",
   "T_shown": "the displayed text of B5!L6: -123.4567 may not fit its colum",
+  "T_so_wrong": "Worksheet.mArea is not modelled",
   "T_strnum": "reading '$5' as a number: whether VBA takes a currency sign ",
   "T_text3": "the displayed text of FX!M2: 2026-03-02 may not fit its colu",
   "T_text6": "the displayed text of S!AB5: 1.23457E+11 may not fit its col",

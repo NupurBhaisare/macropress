@@ -10,7 +10,8 @@ Representation
     String                -> str
     Error (CVErr)         -> XLError
     arrays                -> VBAArray
-    objects               -> VBAObject subclasses (Excel model)
+    objects               -> VBAObject subclasses (Excel model; runtime.Instance for the macro's own classes)
+    Type ... End Type     -> runtime.Record, which only a variable, a field or an array element holds
 """
 
 import datetime as dt
@@ -129,6 +130,11 @@ class VBAObject:
             raise VBANotImplemented(f"setting {self.vba_type_name}.{name} is not modelled")
         raise VBANotImplemented(f"assignment to {self.vba_type_name}.{name} is not modelled")
 
+    def has_value(self):
+        """Whether an object of one of the macro's own classes has a default member that wants no argument; None for
+        any other object (see runtime.Instance)."""
+        return None
+
     def vba_default_get(self):
         raise VBARuntimeError(438, f"{self.vba_type_name} has no default property")
 
@@ -151,6 +157,14 @@ class VBAObject:
         if not isinstance(target, VBAObject):
             raise VBARuntimeError(424, "Object required")
         target.vba_default_let(value)
+
+    def vba_set_member(self, name, args, kwargs, value):
+        """Set self.name = value, or Set self.name(args) = value."""
+        raise VBANotImplemented(f"Set {self.vba_type_name}.{name} is not modelled")
+
+    def vba_set_index(self, args, kwargs, value):
+        """Set self(args) = value."""
+        raise VBANotImplemented(f"Set on an item of a {self.vba_type_name} is not modelled")
 
     def vba_iter(self):
         raise VBARuntimeError(451, f"{self.vba_type_name} is not a collection")
@@ -175,6 +189,8 @@ def index_value(value, args, kwargs=None):
         return value.get([to_long(default_value(a)) for a in args])
     if isinstance(value, VBAObject):
         return value.vba_index(args, kwargs or {})
+    if value is NOTHING:
+        raise VBARuntimeError(91, "Object variable or With block variable not set")
     raise type_mismatch()
 
 
@@ -185,8 +201,53 @@ def default_value(v):
     return v
 
 
+def given_value(v):
+    """default_value, for VBA itself: Nothing where a value is wanted is error 91. (Excel's own members given Nothing
+    answer with errors of theirs.)"""
+    v = default_value(v)
+    if v is NOTHING:
+        raise VBARuntimeError(91, "Object variable or With block variable not set")
+    return v
+
+
 def is_object(v):
     return isinstance(v, VBAObject) or v is NOTHING
+
+
+class Unsettled(VBANotImplemented):
+    """A macro uses what a division by zero left in a Double, where what VBA makes of that was not recorded."""
+
+
+class Endless(VBAObject):
+    """What a Double keeps of a division by zero that On Error lets the macro go on from: `number`, an infinity or, of
+    0 / 0, not a number; None where what it keeps was not recorded. `variant` is whether a Variant holds it. It counts
+    as an object, so whatever asks for its value stops the run, but for the uses recorded (TDivide, TDivideIn): sums,
+    comparisons, a few functions, cells."""
+
+    def __init__(self, number, variant=False):
+        self.number, self.variant = number, variant
+
+    @property
+    def vba_type_name(self):
+        raise Unsettled(
+            "a Double left infinite, or not a number, by a division by zero: used where VBA's answer is not known"
+        )
+
+    def vba_default_get(self):
+        return self.vba_type_name
+
+    has_value = vba_default_get
+
+    def known(self):
+        return self.vba_type_name if self.number is None else self.number
+
+    def infinity(self):
+        """The number, for what was recorded with an infinity alone."""
+        return self.vba_type_name if math.isnan(self.known()) else self.number
+
+    def in_cell(self, as_text):
+        """What a cell given it holds: Excel has no infinity."""
+        return self.vba_type_name if as_text or self.known() is None else XLError("#NUM!")
 
 
 # ---------------------------------------------------------------------------
@@ -196,6 +257,8 @@ def is_object(v):
 
 class VBAArray:
     """A VBA array with explicit bounds per dimension."""
+
+    fixed = False  # declared with its bounds: Erase empties it, and leaves them
 
     def __init__(self, bounds=None, elem_type="variant", values=None):
         self.elem_type = elem_type
@@ -225,7 +288,10 @@ class VBAArray:
         key = self._key(idx)
         if key in self.data:
             return self.data[key]
-        return default_for_type(self.elem_type)
+        value = default_for_type(self.elem_type)
+        if isinstance(self.elem_type, DeclaredType):  # a Type: the element itself, whose fields a macro then sets
+            self.data[key] = value
+        return value
 
     def set(self, idx, value):
         self.data[self._key(idx)] = value
@@ -281,7 +347,10 @@ class VBAArray:
 
     def copy(self):
         new = VBAArray(list(self.bounds) if self.bounds else None, self.elem_type)
-        new.data = dict(self.data)
+        if isinstance(self.elem_type, DeclaredType):
+            new.data = {key: self.elem_type.copied(value) for key, value in self.data.items()}
+        else:
+            new.data = dict(self.data)
         return new
 
 
@@ -293,6 +362,38 @@ NUMERIC_TYPES = {"byte", "integer", "long", "longlong", "longptr", "single", "do
 OBJECT_TYPES = {"object", "range", "worksheet", "workbook", "sheets", "collection", "dictionary"}
 
 
+class DeclaredType(str):
+    """A type that is not one of VBA's own names: a class module of the project (runtime.Class), a Type ... End Type
+    (runtime.RecordType) or String * n. As text it is no type VBA knows, so code asking for VBA's own passes it by."""
+
+    def default(self):
+        """What a variable of the type holds before it is given anything."""
+        return NOTHING
+
+    def coerce(self, value):
+        """`value` as a variable of the type takes it, without Set."""
+        raise VBARuntimeError(91, "Object variable or With block variable not set")
+
+    def copied(self, value):
+        """`value`, for another variable of the type."""
+        return value
+
+
+class FixedText(DeclaredType):
+    """String * n: always n characters, cut or filled up with spaces; Chr(0)s until it is given a value."""
+
+    def __new__(cls, length):
+        self = super().__new__(cls, f"string * {length}")
+        self.length = length
+        return self
+
+    def default(self):
+        return "\0" * self.length
+
+    def coerce(self, value):
+        return coerce(value, "string")[: self.length].ljust(self.length)
+
+
 def normalise_type(type_name):
     if not type_name:
         return "variant"
@@ -302,8 +403,8 @@ def normalise_type(type_name):
     return t
 
 
-def default_for_type(t):
-    t = normalise_type(t)
+def default_for_type(type_name):
+    t = normalise_type(type_name)
     if t in ("byte", "integer", "long", "longlong", "longptr"):
         return 0
     if t in ("single", "double"):
@@ -318,7 +419,7 @@ def default_for_type(t):
         return EPOCH
     if t == "variant":
         return EMPTY
-    return NOTHING  # any object type
+    return type_name.default() if isinstance(type_name, DeclaredType) else NOTHING  # any object type
 
 
 def is_object_type(t):
@@ -332,6 +433,8 @@ def coerce(value, type_name):
     if t == "variant":
         return value
     if is_object_type(t):
+        if isinstance(type_name, DeclaredType):
+            return type_name.coerce(value)
         raise VBARuntimeError(91, "Object variable or With block variable not set")
     if value is NULL:
         raise VBARuntimeError(94, "Invalid use of Null")
@@ -764,7 +867,7 @@ def _date_kind(v):
 
 
 def op_add(a, b):
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL or b is NULL:
         return NULL
     if isinstance(a, str) and isinstance(b, str):
@@ -779,7 +882,7 @@ def op_add(a, b):
 
 
 def op_sub(a, b):
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL or b is NULL:
         return NULL
     if _date_kind(a) and _date_kind(b):
@@ -803,7 +906,7 @@ def _sum(x, y, sign):
 
 def op_mul(a, b):
     """A Currency times a whole number or another Currency is a Currency; times a Double it is a Double."""
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL or b is NULL:
         return NULL
     x, y = _num_pair(a, b)
@@ -824,7 +927,7 @@ def _finite(x):
 
 
 def op_div(a, b):
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL or b is NULL:
         return NULL
     x, y = _num_pair(a, b)
@@ -838,7 +941,7 @@ def op_div(a, b):
 
 
 def op_intdiv(a, b):
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL or b is NULL:
         return NULL
     x, y = to_long(a), to_long(b)
@@ -849,7 +952,7 @@ def op_intdiv(a, b):
 
 
 def op_mod(a, b):
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL or b is NULL:
         return NULL
     x, y = to_long(a), to_long(b)
@@ -860,7 +963,7 @@ def op_mod(a, b):
 
 
 def op_pow(a, b):
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL or b is NULL:
         return NULL
     x, y = float(to_number(a)), float(to_number(b))
@@ -876,7 +979,7 @@ def op_pow(a, b):
 
 
 def op_concat(a, b):
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL and b is NULL:
         return NULL
     return ("" if a is NULL else to_str(a)) + ("" if b is NULL else to_str(b))
@@ -893,7 +996,7 @@ def op_neg(a):
 
 
 def _logical_operands(a, b):
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     return a, b
 
 
@@ -904,7 +1007,7 @@ def _as_int_bits(v):
 
 
 def op_not(a):
-    a = default_value(a)
+    a = given_value(a)
     if a is NULL:
         return NULL
     if isinstance(a, bool):
@@ -964,7 +1067,7 @@ def compare(a, b, text_compare=False, kinds="vv"):
       a number and a Variant  as numbers if the Variant's text is a number, else the number is smaller
       a number and a String   as numbers; error 13 if the text is not a number
     """
-    a, b = default_value(a), default_value(b)
+    a, b = given_value(a), given_value(b)
     if a is NULL or b is NULL:
         return NULL
     if isinstance(a, XLError) or isinstance(b, XLError):
@@ -984,7 +1087,7 @@ def compare(a, b, text_compare=False, kinds="vv"):
         x, y = to_number(a), to_number(b)
         if isinstance(x, CDecValue) or isinstance(y, CDecValue):
             x, y = to_decimal(x), to_decimal(y)
-        elif isinstance(x, Decimal) or isinstance(y, Decimal):
+        elif (isinstance(x, Decimal) or isinstance(y, Decimal)) and max(abs(x), abs(y)) <= CURRENCY_MAX:
             x, y = to_currency(x), to_currency(y)  # a Currency against a Double: the Double to four decimals
         return (x > y) - (x < y)
     # a number against a string
@@ -1005,8 +1108,8 @@ def compare(a, b, text_compare=False, kinds="vv"):
 
 
 def like(text, pattern, text_compare=False):
-    s = to_str(text)
-    p = to_str(pattern)
+    s = to_str(given_value(text))
+    p = to_str(given_value(pattern))
     out = []
     i = 0
     while i < len(p):
@@ -1080,7 +1183,9 @@ def type_name(v):
     if isinstance(v_, str):
         return "String"
     if isinstance(v_, VBAArray):  # by its declared type: Dim d(1) As Double is Double()
-        return _ARRAY_TYPE_NAMES.get(v_.elem_type, "Variant") + "()"
+        if isinstance(v_.elem_type, FixedText):
+            return "String()"
+        return _ARRAY_TYPE_NAMES.get(v_.elem_type, "Object" if is_object_type(v_.elem_type) else "Variant") + "()"
     return type(v_).__name__
 
 

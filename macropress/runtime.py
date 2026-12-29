@@ -14,6 +14,8 @@ In generated code:
 import argparse
 import contextlib
 import datetime as _dt
+import math as _math
+import operator as _operator
 import os as _os
 import sys
 import time as _time
@@ -22,12 +24,16 @@ from . import builtins as _builtins, snapshot as _snapshot, values as _values
 from .builtins import BUILTINS, VB_CONSTANTS, DebugObject, ErrObject
 from .collection import Collection
 from .errors import VBACompileError, VBAEnd, VBAError, VBANotImplemented, VBARuntimeError, VBATimeout
-from .excel import XL_CONSTANTS, Application
+from .excel import XL_CONSTANTS, Application, Sheet
 from .ledger import Ledger
 from .values import (
     EMPTY,
     NOTHING,
     NULL,
+    DeclaredType,
+    Endless,
+    FixedText,
+    Unsettled,
     VBAArray,
     VBAObject,
     coerce,
@@ -35,7 +41,10 @@ from .values import (
     condition_true,
     default_for_type,
     default_value,
+    given_value,
     index_value,
+    is_object,
+    is_object_type,
     like as _like,
     normalise_type,
     op_add,
@@ -62,9 +71,13 @@ MISSING = _builtins.MISSING
 _CTX = None
 
 __all__ = [
+    "Class",
     "Context",
+    "FixedText",
     "Frame",
     "Module",
+    "Proc",
+    "RecordType",
     "EMPTY",
     "NULL",
     "NOTHING",
@@ -148,9 +161,24 @@ class Arr:
 
     def __setitem__(self, key, value):
         x = raw(value)
-        if not isinstance(x, VBAObject):
-            x = coerce(default_value(x), self._a.elem_type)
-        self._a.set(self._idx(key), x)
+        try:
+            let_item(self._a, self._idx(key), given_value(x))
+        except Unsettled:
+            self._a.set(self._idx(key), endless_in(x, self._a.elem_type))
+
+
+def let_item(array, index, value):
+    """Give an array's element a value. An element declared as an object passes it on to that object's default member,
+    as a variable does."""
+    try:
+        value = coerce(value, array.elem_type)
+    except VBARuntimeError:
+        held = array.get(index) if is_object_type(array.elem_type) else None
+        if not isinstance(held, VBAObject):
+            raise
+        held.vba_default_let(value)
+        return
+    array.set(index, value)
 
 
 def _kw(kwargs):
@@ -235,6 +263,128 @@ def let_call(obj, name, *args, _value, **kwargs):
     o.vba_let_call(name, [raw(a) for a in args], _kw(kwargs), raw(_value))
 
 
+def once(x):
+    """What x gives now: a member of a macro's own class is read here, once, not each time its value is looked at."""
+    return wrap(raw(x))
+
+
+def value_first(value, give):
+    """give(value), once the value is worked out: Slot(Next1()) = Next2() runs Next2 first."""
+    give(once(value))
+
+
+def method(obj, name, *args, **kwargs):
+    """obj.Name(args), with variables among the arguments: a class's method gets the variables themselves (ByRef), any
+    other object their values."""
+    o = raw(obj)
+    if not isinstance(o, Instance):
+        args = [a.var.value if isinstance(a, Ref) else a for a in args]
+        kwargs = {k: a.var.value if isinstance(a, Ref) else a for k, a in kwargs.items()}
+    return wrap(member_value(o, name, [raw(a) for a in args], _kw(kwargs)))
+
+
+def _object(value):
+    """What Set can give: an object or Nothing."""
+    x = raw(value)
+    if not (isinstance(x, VBAObject) or x is NOTHING):
+        raise VBARuntimeError(424, "Object required")
+    return x
+
+
+def run(obj, name, *args, **kwargs):
+    """obj.Name args, a statement."""
+    o = raw(obj)
+    if not isinstance(o, Instance):
+        return method(obj, name, *args, **kwargs)
+    return o.vba_run(name, args, {k.lower(): v for k, v in kwargs.items()})
+
+
+def no_object(frame, name):
+    """The parameter of a Property Let declared as an object: what p.Name = object without Set does is not known."""
+    if isinstance(frame._vars[name.lower()].value, VBAObject):
+        raise VBANotImplemented(f"{frame._proc}: an object given without Set to a Property Let that takes one")
+
+
+def let_late(find, name, *args, _sheets=(), _value, **kwargs):
+    """obj.Name(args) = value, which VBA finds at run time: it works out the arguments, the value and then the object,
+    which `find` gives (TOrder or_members)."""
+    own_let(dict(_sheets), find(), name, *args, _value=_value, **kwargs)
+
+
+def let_field(record, name, value):
+    """record.name = value, where finding the record comes before the value."""
+    record[name] = value
+
+
+def _sheets_own(sheets, obj, name, *uses):
+    """The procedure of that name in the module of the sheet `obj` is, or None. `sheets` has what each sheet's module
+    lets other code call (code name in lower case -> as Class.procs)."""
+    o = raw(obj)
+    procs = sheets.get(o.get_codename().lower(), {}) if isinstance(o, Sheet) else {}
+    found = next((procs[key] for use in uses if (key := f"{name.lower()}{use}") in procs), None)
+    if found is None and " let" in uses:  # what a Property Get gives, or a method, takes no value (TSheetOwn so_wrong)
+        if f"{name.lower()} get" in procs:
+            raise VBARuntimeError(451, NO_LET)
+        if name.lower() in procs:
+            raise _wrong_use()
+    if found is None and any(key.split()[0] == name.lower() for key in procs):
+        raise VBANotImplemented(f"{name}, a procedure of a sheet's module, used as another kind of member")
+    return found
+
+
+def own_member(sheets, obj, name, *args, **kwargs):
+    """obj.Name(args), where a sheet's module has a public procedure of that name and obj may be that sheet: it runs,
+    as Sheet1.Name would (TProp po_sheet)."""
+    proc = _sheets_own(sheets, obj, name, "", " get")
+    if proc is None:
+        return method(obj, name, *args, **kwargs)
+    if (args or kwargs) and not (proc.names or proc.many):  # they are for what it gives
+        x = proc.call(None, (), {})
+        if isinstance(x, VBAObject):
+            raise VBANotImplemented(f"{name}(...), an item of the object that a sheet's own procedure gives")
+        raise VBARuntimeError(451, NO_LET)
+    return wrap(proc.call(None, args, {k.lower(): v for k, v in kwargs.items()}))
+
+
+def own_run(sheets, obj, name, *args, **kwargs):
+    """obj.Name args, a statement, likewise."""
+    proc = _sheets_own(sheets, obj, name, "")
+    if proc is None:
+        run(obj, name, *args, **kwargs)
+    else:
+        proc.call(None, args, {k.lower(): v for k, v in kwargs.items()})
+
+
+def own_let(sheets, obj, name, *args, _value, **kwargs):
+    """obj.Name(args) = value, likewise."""
+    proc = _sheets_own(sheets, obj, name, " let")
+    if proc is not None:
+        proc.call(None, args, {**{k.lower(): v for k, v in kwargs.items()}, proc.names[-1]: raw(_value)})
+    elif args or kwargs:
+        let_call(obj, name, *args, _value=_value, **kwargs)
+    else:
+        _let_member(obj, name, _value)
+
+
+def set_member(obj, name, *args, _value, **kwargs):
+    """Set obj.Name = value, or Set obj.Name(args) = value."""
+    o, value = raw(obj), _object(_value)
+    if not isinstance(o, VBAObject):
+        member_value(o, name, [], {})  # Nothing: error 91; a value: 424
+    o.vba_set_member(name, [raw(a) for a in args], _kw(kwargs), value)
+
+
+def set_index(holder, key, value):
+    """Set x(i) = value: an element of an array, or what an object's default member keeps under i."""
+    x, value = raw(holder), _object(value)
+    if isinstance(x, VBAArray):
+        x.set(Arr(x)._idx(key), _of_kind(value, x.elem_type))
+    elif isinstance(x, VBAObject):
+        x.vba_set_index([raw(k) for k in key], {}, value)
+    else:
+        index_value(x, [])  # Nothing: error 91; a value: 13
+
+
 def mid_statement(text, start, length, new):
     """What Mid(text, start, length) = new leaves in the variable: `new` written over part of the text, as far as
     the length asked for, the new text and the old one's end all allow."""
@@ -256,7 +406,7 @@ def let_index(holder, key, value):
         keys = key if isinstance(key, tuple) else (key,)
         x.vba_let_index([raw(k) for k in keys], {}, raw(value))
         return
-    raise VBARuntimeError(13, "Type mismatch")
+    index_value(x, [])  # Nothing: error 91; a value: 13
 
 
 # ---------------------------------------------------------------------------
@@ -275,7 +425,20 @@ class Var:
         self.value = coerce(value, self.type_name)
 
 
-class NewVar(Var):
+class ObjectVar(Var):
+    """A variable for an object. Given a value without Set, it passes it on to its object's default member, and holding
+    none is error 91."""
+
+    __slots__ = ()
+
+    def let(self, value):
+        if isinstance(self.value, VBAObject):
+            self.value.vba_default_let(value)
+        else:
+            coerce(value, self.type_name)
+
+
+class NewVar(ObjectVar):
     """Dim c As New Collection: used while it holds no object, the variable makes a new one first. So c Is Nothing
     is never True, and c.Count after Set c = Nothing is 0 (TColl co_new)."""
 
@@ -295,21 +458,42 @@ class NewVar(Var):
         self._object = x
 
 
+class NewArray(VBAArray):
+    """Dim crew(1 To 3) As New Person: an element used while it holds no object is made first (TClass cl_arraynew)."""
+
+    def get(self, idx):
+        held = super().get(idx)
+        if held is NOTHING:
+            held = raw(new(self.elem_type))
+            self.set(idx, held)
+        return held
+
+
+def as_held(array):
+    """An array declared As New as For Each, or a Variant given it, finds it: elements not used yet are Nothing (TLoopVar
+    lv_newall)."""
+    return wrap(raw(array).copy())
+
+
 def new(type_name):
-    """New Collection: of the objects New can make, the one modelled (codegen refuses the others)."""
-    return Obj(Collection())
+    """New Person, a class module of the project, or New Collection: of the other objects New can make, the one
+    modelled (codegen refuses the rest)."""
+    return Obj(type_name.new() if isinstance(type_name, Class) else Collection())
 
 
 def _new_var(decl):
     """A variable as its declaration tuple describes it: (name, bounds, dynamic, type, Static, As New)."""
     name, bounds, dynamic, type_name, *flags = decl
-    if bounds is not None:
-        return Var(VBAArray([tuple(b) for b in bounds], type_name), "array")
-    if dynamic:
-        return Var(VBAArray(None, type_name), "array")
-    if flags[1:] and flags[1]:
+    as_new = flags[1:] == [True]
+    if bounds is not None or dynamic:
+        kind = NewArray if as_new else VBAArray
+        var = Var(kind([tuple(b) for b in bounds] if bounds is not None else None, type_name), "array")
+        var.value.fixed = bounds is not None
+        return var
+    if as_new:
         return NewVar(type_name)
-    return Var(default_for_type(type_name), type_name)
+    value = default_for_type(type_name)
+    return ObjectVar(value, type_name) if value is NOTHING else Var(value, type_name)
 
 
 class _Scope:
@@ -336,7 +520,10 @@ class _Scope:
             return
         if var.type_name == "array":
             raise VBACompileError(f"Can't assign to array: {name}")
-        var.let(default_value(x))
+        try:
+            var.let(given_value(x))
+        except Unsettled:
+            var.value = endless_in(x, var.type_name)
 
 
 class Module(_Scope):
@@ -371,17 +558,18 @@ class Frame(_Scope):
         object.__setattr__(self, "_in_handler", False)
         object.__setattr__(self, "_resume_pc", None)
         _bind(self, params, list(args), {k.lower(): a for k, a in (kwargs or {}).items()})
-        if returns is not None:
-            self._vars[returns[0].lower()] = Var(default_for_type(returns[1]), returns[1])
+        if returns is not None:  # (name, type), and True for an array: As Long()
+            self._vars[returns[0].lower()] = _new_var((returns[0], None, len(returns) > 2, returns[1]))
         for d in decls:
             key = d[0].lower()
             if key in self._vars:
                 continue
             if len(d) > 4 and d[4]:  # Static: one variable for every call
                 skey = (module._name.lower(), proc.lower(), key)
-                if skey not in ctx.statics:
-                    ctx.statics[skey] = _new_var(d)
-                self._vars[key] = ctx.statics[skey]
+                statics = module._statics if module._kind == "class" else ctx.statics  # each object has its own
+                if skey not in statics:
+                    statics[skey] = _new_var(d)
+                self._vars[key] = statics[skey]
             else:
                 self._vars[key] = _new_var(d)
 
@@ -421,7 +609,30 @@ class ItemVar:
     value = property(lambda self: self.array.get(self.index), lambda self, x: self.array.set(self.index, x))
 
     def let(self, value):
-        self.array.set(self.index, coerce(value, self.array.elem_type))
+        let_item(self.array, self.index, value)
+
+
+class Unfitted:
+    """A String * n passed ByRef: the procedure has the text as a String of any length, and what it leaves there comes
+    back cut or filled up to n characters."""
+
+    __slots__ = ("var", "text")
+    type_name = "string"
+
+    def __init__(self, var):
+        self.var, self.text = var, var.value
+
+    @property
+    def value(self):
+        return self.text
+
+    @value.setter
+    def value(self, x):
+        self.text = x
+        self.var.let(x)
+
+    def let(self, value):
+        self.value = coerce(value, "string")
 
 
 def ref_item(holder, *index):
@@ -452,33 +663,63 @@ def _bind(frame, params, args, kwargs):
             continue
         if isinstance(a, Ref):
             if not byval:
-                frame._vars[name.lower()] = a.var
+                if isinstance(type_name, Class) and not isinstance(a.var.value, VBAArray):
+                    _of_kind(_object(a.var.value), type_name)
+                frame._vars[name.lower()] = Unfitted(a.var) if isinstance(a.var.type_name, FixedText) else a.var
                 continue
             a = a.var.value
         x = raw(a)
         if isinstance(x, VBAArray):
             x = x.copy()  # by value: the procedure gets its own array
-        from .values import is_object_type
-
-        if is_object_type(type_name) or (isinstance(x, VBAObject) and normalise_type(type_name) == "variant"):
+            if normalise_type(type_name) == normalise_type(x.elem_type) != "variant":  # list() As String
+                frame._vars[name.lower()] = Var(x, "array")
+                continue
+        if is_object_type(type_name):
+            if isinstance(type_name, Class) or isinstance(x, Instance):
+                _of_kind(_object(x), type_name)
+            frame._vars[name.lower()] = ObjectVar(x, type_name)
+        elif is_object(x) and not isinstance(x, Endless) and normalise_type(type_name) == "variant":
             frame._vars[name.lower()] = Var(x, type_name)
         else:
             var = Var(default_for_type(type_name), type_name)
-            var.let(default_value(x) if not isinstance(x, VBAArray) else x)
+            try:
+                var.let(given_value(x) if not isinstance(x, VBAArray) else x)
+            except Unsettled:
+                var.value = endless_in(x, type_name)
             frame._vars[name.lower()] = var
 
 
 def set_(scope, name, value):
     """Set name = object."""
-    x = raw(value)
-    if not (isinstance(x, VBAObject) or x is NOTHING):
-        raise VBARuntimeError(424, "Object required")
-    scope._find(name.lower()).value = x
+    x, var = _object(value), scope._find(name.lower())
+    if isinstance(var.type_name, Class) or isinstance(x, Instance):
+        _of_kind(x, var.type_name)
+    var.value = x
+
+
+def _of_kind(x, type_name):
+    """The object x, for a variable declared As type_name: one of another class is error 13."""
+    kind = normalise_type(type_name)
+    if x is not NOTHING and kind not in ("object", "variant", "iunknown"):
+        if not is_object_type(type_name):
+            raise VBACompileError(f"Set on a variable declared As {type_name}")
+        if isinstance(x, Instance) or isinstance(type_name, Class):
+            if getattr(x, "cls", None) is not type_name:
+                raise VBARuntimeError(13, "Type mismatch")
+    return x
 
 
 def result(frame, name):
     """What a Function returns: as a variable gives it, so GetSheet("Data").Range("A1") works on the result."""
+    leave(frame)
     return wrap(frame._vars[name.lower()].value)
+
+
+def leave(frame):
+    """The procedure ends. One that ends in its error handler has dealt with the error: its caller finds Err clear
+    (TClass cl_errs)."""
+    if frame._in_handler:
+        _CTX.err.clear()
 
 
 def redim(frame, name, bounds, preserve=False, type_name="variant"):
@@ -492,10 +733,289 @@ def erase(frame, name):
     var = frame._find(name.lower())
     if not isinstance(var.value, VBAArray):
         raise VBARuntimeError(13, "Type mismatch")
-    if var.type_name == "array" and var.value.bounds is not None:
+    if var.value.fixed:
         var.value.data = {}
     else:
         var.value.bounds, var.value.data = None, {}
+
+
+# ---------------------------------------------------------------------------
+# The project's own types: class modules, and Type ... End Type
+# ---------------------------------------------------------------------------
+
+
+class Proc:
+    """A procedure of a class module as code outside it calls it: its function, its parameters' names, how many must be
+    given, and whether the last takes any number (ParamArray)."""
+
+    __slots__ = ("fn", "names", "least", "many")
+
+    def __init__(self, fn, names=(), least=0, many=False):
+        self.fn, self.names, self.least, self.many = fn, names, least, many
+
+    def call(self, me, args, kwargs):
+        """Run it on the object `me`; a sheet's own procedure, whose variables are the module's, on None."""
+        if len(args) + len(kwargs) > len(self.names) and not self.many:
+            raise _wrong_use()
+        if any(k not in self.names for k in kwargs):
+            raise VBARuntimeError(448, "Named argument not found")
+        for i, name in enumerate(self.names[: self.least]):
+            if (i >= len(args) or args[i] is None) and name not in kwargs:
+                raise VBARuntimeError(449, "Argument not optional")
+        x = raw(self.fn(_CTX, *([me] if me is not None else ()), *args, **kwargs))
+        return EMPTY if x is None else x
+
+
+NO_LET = "Property let procedure not defined and property get procedure did not return an object"
+
+
+def _wrong_use():
+    return VBARuntimeError(450, "Wrong number of arguments or invalid property assignment")
+
+
+class Class(DeclaredType):
+    """A class module. `fields()` declares the variables each object of it has, and `public` names those seen from
+    outside. The generated code adds, after its functions: `procs`, the public procedures (a property's as "name get",
+    "name let" and "name set", a Friend one's as "friend name"), `initialize`, and the names of the default member and
+    of the one For Each asks for."""
+
+    initialize = default_member = enum_member = _own = None
+
+    def __new__(cls, name, fields=tuple, public=(), **options):
+        self = super().__new__(cls, f"class {name}")
+        self.name, self.fields, self.public, self.options = name, fields, frozenset(public), options
+        self.procs = {}
+        return self
+
+    def new(self):
+        me = Instance(self)
+        if self.initialize is not None:
+            self.initialize(_CTX, me)
+        return me
+
+    def own(self):
+        """The object a class with VB_PredeclaredId has under its own name: made when it is first used."""
+        if self._own is None:
+            self._own = self.new()
+        return Obj(self._own)
+
+
+class Instance(VBAObject):
+    """An object of a class module, as code outside the class sees it. `scope` holds its variables; the class's own
+    procedures run on that (`me.scope`), as a standard module's run on the module's."""
+
+    def __init__(self, cls):
+        self.cls = cls
+        self.scope = Module(cls.name, cls.fields(), kind="class", **cls.options)
+        object.__setattr__(self.scope, "_statics", {})
+
+    @property
+    def vba_type_name(self):
+        return self.cls.name
+
+    def _unknown(self):
+        return VBARuntimeError(438, "Object doesn't support this property or method")
+
+    def vba_member(self, name, args=(), kwargs=None):
+        key, kwargs = name.lower(), kwargs or {}
+        proc = self.cls.procs.get(key) or self.cls.procs.get(key + " get")
+        if proc is None and key not in self.cls.public:
+            raise _wrong_use() if self._has(key, "let", "set") else self._unknown()
+        if proc is not None and (proc.names or proc.many or not (args or kwargs)):
+            return proc.call(self, args, kwargs)
+        # a public variable, or a member that takes no argument: o.Items(2) asks the object it gives for its second
+        x = proc.call(self, (), {}) if proc is not None else self.scope._vars[key].value
+        if not (args or kwargs):
+            return x.copy() if isinstance(x, VBAArray) else x  # p.List(0) = 1 would change a copy
+        return self._given(x).vba_index([a.var.value if isinstance(a, Ref) else a for a in args], kwargs)
+
+    def vba_run(self, name, args, kwargs):
+        """o.Name args, a statement."""
+        proc = self.cls.procs.get(name.lower())
+        if proc is None and name.lower() in self.cls.public:
+            raise self._unknown()  # a variable cannot be called
+        if proc is None and self._has(name.lower(), "get", "let", "set"):
+            raise VBANotImplemented(f"{self.cls.name}.{name}, a property, as a statement")
+        return proc.call(self, args, kwargs) if proc is not None else self.vba_member(name, args, kwargs)
+
+    def _has(self, key, *uses):
+        return any(f"{key} {use}" in self.cls.procs for use in uses)
+
+    def _given(self, x):
+        """What a member gave, which is to take an index or a value itself: only an object can."""
+        if not isinstance(x, VBAObject):
+            raise VBARuntimeError(451, NO_LET)
+        return x
+
+    def vba_let_member(self, name, args, kwargs, value):
+        key, given = name.lower(), bool(args or kwargs)
+        proc = self.cls.procs.get(key + " let")
+        if proc is not None and (len(proc.names) > 1 or proc.many or not given):
+            proc.call(self, args, {**kwargs, proc.names[-1]: value})
+        elif key in self.cls.public and not given:
+            self.scope[name] = value
+        elif key in self.cls.public or self._has(key, "get"):  # what it gives may take the value
+            getter = self.cls.procs.get(key + " get")
+            if getter is not None and getter.names:
+                if len(args) + len(kwargs) < getter.least:
+                    raise _wrong_use()
+                self._given(self.vba_member(name, args, kwargs)).vba_default_let(value)
+            elif given:
+                self._given(self.vba_member(name)).vba_let_index(args, kwargs, value)
+            else:
+                self._given(self.vba_member(name)).vba_default_let(value)
+        elif key in self.cls.procs:
+            raise _wrong_use()
+        elif proc is not None:
+            raise VBANotImplemented(f"{self.cls.name}.{name}(...) = value, where {name} takes no argument")
+        else:
+            raise self._unknown()
+
+    vba_let_call = vba_let_member
+
+    def vba_set_member(self, name, args, kwargs, value):
+        key = name.lower()
+        proc = self.cls.procs.get(key + " set")
+        if proc is not None:
+            proc.call(self, args, {**kwargs, proc.names[-1]: value})
+        elif key in self.cls.procs:
+            raise _wrong_use()
+        elif key in self.cls.public and (args or kwargs):
+            raise VBANotImplemented(f"Set {self.cls.name}.{name}(...), an item of what a variable holds")
+        elif key not in self.cls.public:
+            raise _wrong_use() if self._has(key, "get", "let") else self._unknown()
+        elif not is_object_or_variant(self.scope._vars[key].type_name):
+            raise VBARuntimeError(451, NO_LET)
+        else:
+            set_(self.scope, name, value)
+
+    def _default(self):
+        if self.cls.default_member is None:
+            raise self._unknown()
+        return self.cls.default_member
+
+    def vba_default_get(self):
+        return self.vba_member(self._default())
+
+    def has_value(self):
+        name = self.cls.default_member
+        proc = self.cls.procs.get(name) or self.cls.procs.get(f"{name} get")
+        return name in self.cls.public or (proc is not None and not proc.least)
+
+    def vba_default_let(self, value):
+        self.vba_let_member(self._default(), (), {}, value)
+
+    def vba_index(self, args, kwargs):
+        return self.vba_member(self._default(), args, kwargs)
+
+    def vba_let_index(self, args, kwargs, value):
+        self.vba_let_member(self._default(), args, kwargs, value)
+
+    def vba_set_index(self, args, kwargs, value):
+        self.vba_set_member(self._default(), args, kwargs, value)
+
+    def vba_iter(self):
+        """For Each over the object: over what the member marked for it (VB_UserMemId = -4) gives."""
+        if self.cls.enum_member is None:
+            raise self._unknown()
+        x = self.vba_member(self.cls.enum_member)
+        if not isinstance(x, Enumerator):
+            raise VBANotImplemented(f"For Each over a {self.cls.name} whose {self.cls.enum_member} is no [_NewEnum]")
+        return x.vba_iter()
+
+
+def is_object_or_variant(type_name):
+    return normalise_type(type_name) == "variant" or (type_name != "array" and is_object_type(type_name))
+
+
+class Enumerator(VBAObject):
+    """items.[_NewEnum]: what a class gives For Each, to go through a Collection it keeps."""
+
+    vba_type_name = "Unknown"
+
+    def __init__(self, items):
+        self.items = items
+
+    def vba_iter(self):
+        return self.items.vba_iter()
+
+
+def new_enum(obj):
+    """obj.[_NewEnum]"""
+    o = raw(obj)
+    if o is NOTHING:
+        raise VBARuntimeError(91, "Object variable or With block variable not set")
+    if not isinstance(o, Collection):
+        raise VBANotImplemented("[_NewEnum] of anything but a Collection")
+    return Obj(Enumerator(o))
+
+
+def type_is(x, kind):
+    """TypeOf x Is kind: a class of the project, or the name in lower case of one of VBA's or Excel's own."""
+    o = raw(x)
+    if o is NOTHING:
+        raise VBARuntimeError(91, "Object variable or With block variable not set")
+    o = _object(o)
+    if isinstance(kind, Class):
+        return isinstance(o, Instance) and o.cls is kind
+    return kind == "object" or (not isinstance(o, Instance) and o.vba_type_name.lower() == kind)
+
+
+class RecordType(DeclaredType):
+    """A Type ... End Type: `fields()` declares its fields."""
+
+    def __new__(cls, name, fields):
+        self = super().__new__(cls, f"type {name}")
+        self.name, self.fields = name, fields
+        return self
+
+    def default(self):
+        return Record(self)
+
+    def coerce(self, value):
+        raise VBANotImplemented(f"giving a value to a {self.name} (Type ... End Type) as a whole")
+
+    def copied(self, value):
+        return value._copy()
+
+
+class Record(_Scope):
+    """The value of a Type ... End Type. Its fields are variables, and the code uses them as it uses `v`'s: v.p.x. It
+    lies in the variable, field or element that holds it, which giving it another's value copies into. (Its own
+    methods start with an underscore, as no name of VBA's does.)"""
+
+    def __init__(self, kind):
+        object.__setattr__(self, "_kind", kind)
+        object.__setattr__(self, "_vars", {d[0].lower(): _new_var(d) for d in kind.fields()})
+
+    def _find(self, key):
+        return self._vars[key]
+
+    def _copy(self):
+        new = Record(self._kind)
+        new._take(self)
+        return new
+
+    def _take(self, other):
+        """Give every field the value it has in `other`."""
+        for key, var in self._vars.items():
+            theirs = other._vars[key]
+            if isinstance(theirs.value, Record):
+                var.value._take(theirs.value)
+            elif var.type_name == "array":
+                copy = theirs.value.copy()
+                var.value.bounds, var.value.data = copy.bounds, copy.data
+            else:
+                var.value = theirs.value.copy() if isinstance(theirs.value, VBAArray) else theirs.value
+
+
+def let_record(target, value):
+    """p = q, both of one Type: every field is copied."""
+    target._take(value)
+
+
+def copy_record(value):
+    return value._copy()
 
 
 # ---------------------------------------------------------------------------
@@ -508,7 +1028,15 @@ def erase(frame, name):
 
 
 def _cmp(a, b, text, k):
-    return compare(val(a), val(b), text, k)
+    try:
+        return compare(val(a), val(b), text, k)
+    except Unsettled:
+        if "s" in k or any(isinstance(x, str) or x is EMPTY or x is NULL for x in (raw(a), raw(b))):
+            raise
+        x, y = _number(a), _number(b)
+        if _math.isnan(x) or _math.isnan(y):
+            return _math.nan if k == "nn" else UNSETTLED.known()  # which is neither =, < nor > anything: only <>
+        return (x > y) - (x < y)
 
 
 def eq(a, b, text=False, k="vv"):
@@ -551,20 +1079,99 @@ def is_(a, b):
     return raw(a) is raw(b)
 
 
-def add(a, b):
-    return op_add(val(a), val(b))
+# `typed` marks a sum of two declared numbers in a procedure that can go on after dividing by zero. It is the
+# procedure's frame for a division that then leaves its result in a Double, ON while the rest of such a right side is
+# worked out (see `endless`), and True for any other sum of what may be infinite.
+ON = object()
+UNSETTLED = Endless(None)
 
 
-def sub(a, b):
-    return op_sub(val(a), val(b))
+def add(a, b, typed=None):
+    try:
+        return op_add(val(a), val(b))
+    except Unsettled:
+        return _endless_sum(_operator.add, a, b, typed)
 
 
-def mul(a, b):
-    return op_mul(val(a), val(b))
+def sub(a, b, typed=None):
+    try:
+        return op_sub(val(a), val(b))
+    except Unsettled:
+        return _endless_sum(_operator.sub, a, b, typed)
 
 
-def div(a, b):
-    return op_div(val(a), val(b))
+def mul(a, b, typed=None):
+    try:
+        return op_mul(val(a), val(b))
+    except Unsettled:
+        return _endless_sum(_operator.mul, a, b, typed)
+
+
+def div(a, b, typed=None):
+    try:
+        return op_div(val(a), val(b))
+    except Unsettled:
+        return _endless_sum(_operator.truediv, a, b, typed)
+    except VBARuntimeError as err:
+        if typed in (None, True) or err.number not in (6, 11) or to_number(val(b)) != 0:
+            raise
+        x, y = float(to_number(val(a))), float(to_number(val(b)))
+        # 1 / -z is minus infinity, z holding 0: a Double's 0 has a sign, as Python's does
+        came_to = Endless(_math.copysign(_math.inf, x) * _math.copysign(1, y) if x else _math.nan)
+        if typed is ON:
+            return came_to
+        err.frame, err.came_to = typed, came_to
+        raise
+
+
+def _number(x):
+    """A side of a sum or a comparison, an infinity too."""
+    x = raw(x)
+    return x.known() if isinstance(x, Endless) else float(to_number(x))
+
+
+def _endless_sum(op, a, b, typed):
+    """A sum with an infinity (TDivideIn). Of declared numbers it raises nothing, and is an infinity too or, 1 / d, 0.
+    With one held by a Variant it is error 6 unless it comes to a number."""
+    variant = any(isinstance(x, Endless) and x.variant for x in (raw(a), raw(b)))
+    x, y = _number(a), _number(b)
+    if typed is None and not variant or op is _operator.truediv and y == 0:
+        val(a), val(b), UNSETTLED.known()  # stops, as any other use of one
+    came_to = op(x, y)
+    if _math.isfinite(came_to):
+        return came_to
+    if variant:
+        raise VBARuntimeError(6, "Overflow")
+    if typed is not ON and _math.isnan(came_to) and not (_math.isnan(x) or _math.isnan(y)):
+        UNSETTLED.known()  # d - d is error 6, and yet the Double left of the = changes: it is not a number
+    return Endless(came_to)
+
+
+def endless_in(x, type_name):
+    """x as a variable of the type keeps it, where x is what a division by zero left in another Double."""
+    t = normalise_type(type_name)
+    if isinstance(x, Endless) and t in ("double", "single"):
+        return Endless(x.number)
+    if isinstance(x, Endless) and t == "variant":
+        return Endless(x.known(), variant=True)
+    if isinstance(x, Endless) and t in ("byte", "integer", "long", "longlong", "longptr") and x.infinity():
+        raise VBARuntimeError(6, "Overflow")
+    val(x)  # stops, as any other use of one
+    return x
+
+
+def by_zero(err, frame):
+    """Whether an error is a division by zero, of declared numbers, in the very statement of `frame` that failed. VBA
+    still gives the Double left of the = what the division came to (TDivide dv_kept)."""
+    return getattr(err, "frame", None) is frame
+
+
+def endless(right_side):
+    """What the rest of a right side makes of a division by zero in it: 1 / 0 + 1 is an infinity too."""
+    try:
+        return right_side()
+    except (VBARuntimeError, Unsettled):
+        return UNSETTLED
 
 
 def idiv(a, b):
@@ -576,7 +1183,12 @@ def mod(a, b):
 
 
 def pow_(a, b):
-    return op_pow(val(a), val(b))
+    try:
+        return op_pow(val(a), val(b))
+    except Unsettled:
+        if isinstance(raw(a), Endless) and raw(a).infinity() and _number(b) > 0:
+            raise VBARuntimeError(6, "Overflow") from None
+        raise
 
 
 def cat(a, b):
@@ -584,7 +1196,11 @@ def cat(a, b):
 
 
 def neg(a):
-    return op_neg(val(a))
+    try:
+        return op_neg(val(a))
+    except Unsettled:
+        x = raw(a)
+        return Endless(-x.known(), x.variant)
 
 
 def not_(a):
@@ -614,7 +1230,10 @@ def imp(a, b):
 def cond(x):
     """The test of If / While / Do: VBA rules, Null counts as False."""
     tick()
-    return condition_true(val(x))
+    try:
+        return condition_true(val(x))
+    except Unsettled:
+        return bool(raw(x).infinity())
 
 
 def num(x):
@@ -641,7 +1260,7 @@ def each(collection):
 
 def assign_each(scope, name, item):
     tick()
-    if isinstance(raw(item), VBAObject):
+    if is_object(raw(item)):
         set_(scope, name, item)
     else:
         scope[name] = item
@@ -746,22 +1365,26 @@ def handle_error(frame, err, pc, w, depth, kind):
     mode = frame._on_error
     if mode is None or (frame._in_handler and mode[0] != "resume_next"):
         raise err
-    if kind in ("for_init", "for_test", "for_next", "each_init", "each_next", "select"):
+    in_header = kind in ("for_init", "for_test", "for_next", "each_init", "each_next", "select")
+    if in_header and mode[0] == "resume_next":
         raise VBANotImplemented(
-            f"a loop or Select header failed under On Error ({err.description}); VBA's behaviour here is not modelled"
+            f"a loop or Select header failed under On Error Resume Next ({err.description}); "
+            "VBA's behaviour here is not modelled"
         ) from err
     _CTX.err.set(err.number, err.description)
     if mode[0] == "resume_next":
         _CTX.ledger.note("ON-ERROR-RESUME-NEXT", f"{frame._proc}: {err.description}")
         return pc + 1
     object.__setattr__(frame, "_in_handler", True)
-    object.__setattr__(frame, "_resume_pc", pc)
+    object.__setattr__(frame, "_resume_pc", None if in_header else pc)
     return jump(w, depth, mode[1])
 
 
 def resume(frame, kind, target, w, depth):
     if not frame._in_handler:
         raise VBARuntimeError(20, "Resume without error")
+    if frame._resume_pc is None and kind != "label":
+        raise VBANotImplemented("Resume or Resume Next after a loop or Select header failed")
     object.__setattr__(frame, "_in_handler", False)
     _CTX.err.clear()
     if kind == "resume":
@@ -802,7 +1425,12 @@ _DONE = object()
 def each_next(scope, name, state, key):
     tick()
     item = next(state[key], _DONE)
-    if item is _DONE:
+    if item is _DONE:  # a finished For Each leaves its variable empty (TLoopVar lv_after)
+        kind = scope._find(name.lower()).type_name
+        if is_object_type(kind):
+            set_(scope, name, NOTHING)
+        elif normalise_type(kind) == "variant":
+            scope[name] = EMPTY
         return False
     assign_each(scope, name, item)
     return True

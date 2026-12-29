@@ -20,7 +20,9 @@ from ..numfmt import (
 )
 from ..values import (
     EMPTY,
+    NOTHING,
     NULL,
+    Endless,
     VBAArray,
     VBAObject,
     XLError,
@@ -34,6 +36,7 @@ from ..values import (
     to_currency,
     to_long,
     to_str,
+    type_mismatch,
     typed_number,
 )
 from . import finding, looks, shifting, tables
@@ -241,6 +244,12 @@ class Range(VBAObject):
     def _assign(self, value, plain):
         self._single_sheet_target("writing values")
         self.sheet.check_merged(*self.rect)
+        if isinstance(value, Endless):
+            value = value.in_cell(self._written_as_text())
+        if value is NOTHING or (
+            isinstance(value, VBAObject) and value.has_value() is False
+        ):  # an object without a value
+            raise VBARuntimeError(1004, "Application-defined or object-defined error")
         if (self.r2 - self.r1 + 1) * (self.c2 - self.c1 + 1) > 5_000_000:
             raise VBANotImplemented("writing one value into a very large range")
         areas = self._written_areas()
@@ -549,6 +558,8 @@ class Range(VBAObject):
         reaches the rows the filter shows, as a write does."""
         self._single_sheet_target("setting NumberFormat")
         v = default_value(value)
+        if v is NOTHING:
+            raise VBARuntimeError(5, "Invalid procedure call or argument")
         if isinstance(v, bool):  # "True" is no format Excel can read
             raise VBARuntimeError(1004, "Unable to set the NumberFormat property of the Range class")
         if isinstance(v, VBAArray):
@@ -610,12 +621,16 @@ class Range(VBAObject):
         if rowindex is None and columnindex is None:
             return Range(self.sheet, *self.rect)
         if columnindex is None:
+            if rowindex is NOTHING:
+                raise VBARuntimeError(5, "Invalid procedure call or argument")
             i = to_long(rowindex) - 1
             width = self.c2 - self.c1 + 1
             r, c = self.r1 + i // width, self.c1 + i % width
             return Range(self.sheet, r, c, r, c)
         cv = default_value(columnindex)
-        col = col_num(cv) if isinstance(cv, str) else to_long(cv)
+        if isinstance(cv, str) and ":" in cv:
+            raise VBANotImplemented(f"Cells(..., {cv!r})")
+        col = lines_within(cv, "columns")[0] if isinstance(cv, str) else to_long(cv)
         r = self.r1 + to_long(rowindex) - 1
         c = self.c1 + col - 1
         return Range(self.sheet, r, c, r, c)
@@ -1532,11 +1547,25 @@ def lines_within(index, view):
         return to_long(v), to_long(v)
     m = _LINES[view].fullmatch(v.strip())
     if m is None:
-        if view == "rows" and any(ch.isdigit() for ch in v):
-            raise VBANotImplemented(f"Rows({v!r})")
-        raise VBARuntimeError(1004, "Application-defined or object-defined error")  # recorded
-    found = [int(end) if view == "rows" else col_num(end) for end in m.groups() if end]
+        other = _LINES["columns" if view == "rows" else "rows"].fullmatch(v)
+        if other is not None and (view == "columns" or all(_column(end) for end in other.groups() if end)):
+            raise VBARuntimeError(1004, "Application-defined or object-defined error")  # columns for rows, or rows
+        if any(ch.isdigit() for ch in v):
+            raise VBANotImplemented(f"{view.capitalize()}({v!r})")
+        raise type_mismatch()  # text that names nothing (TLineText lt_outside)
+    ends = [end for end in m.groups() if end]
+    if v != v.strip() and (view == "columns" or len(ends) > 1):  # a space only by a number: Rows(" 2 ")
+        raise type_mismatch()
+    if view == "columns" and not all(map(_column, ends)):
+        raise type_mismatch()
+    found = [int(end) if view == "rows" else col_num(end) for end in ends]
     return min(found), max(found)
+
+
+def _column(letters):
+    """The number of the column these letters name, None past the last one: Columns("XFE"), Cells(1, "XFE")."""
+    n = col_num(letters) if letters.isalpha() and len(letters) <= 3 else MAX_COL + 1
+    return n if n <= MAX_COL else None
 
 
 def several(sheet, areas, view="cells"):

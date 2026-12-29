@@ -14,6 +14,8 @@ from .values import (
     NOTHING,
     NULL,
     CDecValue,
+    Endless,
+    Unsettled,
     VBAArray,
     VBAObject,
     XLError,
@@ -552,7 +554,10 @@ def b_sqr(ctx, frame, x):
 
 
 def b_exp(ctx, frame, x):
-    return math.exp(to_double(x))
+    try:
+        return math.exp(to_double(x))
+    except OverflowError:
+        raise VBARuntimeError(6, "Overflow") from None
 
 
 def b_log(ctx, frame, x):
@@ -693,15 +698,22 @@ def b_format(ctx, frame, expression, format_="", firstdayofweek=1, firstweekofye
 
 
 def b_isempty(ctx, frame, x):
+    if isinstance(x, VBAObject) and x.has_value() is False:
+        return False
     return default_value(x) is EMPTY
 
 
+def _tested(x):
+    """The value IsNull and the like look at. An object without one is itself no such value (TGiven gi_late)."""
+    return x if isinstance(x, VBAObject) and x.has_value() is False else default_value(x)
+
+
 def b_isnull(ctx, frame, x):
-    return default_value(x) is NULL
+    return _tested(x) is NULL
 
 
 def b_isnumeric(ctx, frame, x):
-    v = default_value(x)
+    v = _tested(x)
     if v is EMPTY:
         return True
     if isinstance(v, bool) or is_numeric_value(v):
@@ -712,7 +724,7 @@ def b_isnumeric(ctx, frame, x):
 
 
 def b_isdate(ctx, frame, x):
-    v = default_value(x)
+    v = _tested(x)
     if isinstance(v, dt.datetime):
         return True
     if isinstance(v, str):
@@ -729,11 +741,11 @@ def b_isarray(ctx, frame, x):
 
 
 def b_isobject(ctx, frame, x):
-    return isinstance(x, VBAObject) or x is NOTHING
+    return x is NOTHING or isinstance(x, VBAObject) and not isinstance(x, Endless)
 
 
 def b_iserror(ctx, frame, x):
-    return isinstance(default_value(x), XLError)
+    return isinstance(_tested(x), XLError)
 
 
 def b_ismissing(ctx, frame, x):
@@ -760,6 +772,8 @@ def b_vartype(ctx, frame, x):
     }
     if isinstance(x, VBAArray):
         return 8204
+    if isinstance(x, VBAObject) and x.has_value():  # a class's object: its default member's type
+        x = default_value(x)
     if isinstance(x, VBAObject) or x is NOTHING:
         return 9
     return names.get(type_name(x), 12)
@@ -874,6 +888,11 @@ _FUNCS = {name[2:]: fn for name, fn in dict(globals()).items() if name.startswit
 _FUNCS.update({"cstr": b_cstr, "instrrev": b_instrrev})
 
 
+# What takes an object as it is, Nothing too: to any other function Nothing is error 91 (recorded)
+_TAKE_OBJECTS = {name for name in _FUNCS if name.startswith("is")} | {"typename", "vartype", "iif", "choose", "switch"}
+_TAKE_OBJECTS |= {"array", "ubound", "lbound"}
+
+
 def _wrap(fn, name):
     signature = inspect.signature(fn)
     params = list(signature.parameters.values())[2:]
@@ -888,13 +907,31 @@ def _wrap(fn, name):
                     if p.default is p.empty:
                         raise VBARuntimeError(449, f"Argument not optional for {name}")
                     args[i] = p.default
+        if name not in _TAKE_OBJECTS and any(x is NOTHING for x in (*args, *kwargs.values())):
+            raise VBARuntimeError(91, "Object variable or With block variable not set")
         try:
             signature.bind(ctx, frame, *args, **kwargs)
         except TypeError as err:
             raise VBARuntimeError(450, f"Wrong number of arguments for {name}") from err
-        return fn(ctx, frame, *args, **kwargs)
+        try:
+            return fn(ctx, frame, *args, **kwargs)
+        except Unsettled:
+            return _of_endless(name, args)
 
     return call
+
+
+def _of_endless(name, args):
+    """What a function answers for what a division by zero left in a Double (TDivideIn)."""
+    x = args[0] if args and isinstance(args[0], Endless) else Endless(None)
+    if name == "isnumeric":
+        return x.known() is not None
+    number = x.infinity()
+    if name == "typename":
+        return "Double"
+    if name not in ("abs", "int", "fix", "cdbl", "csng", "round") and not (name in ("sqr", "exp") and number > 0):
+        return x.vba_type_name  # stops
+    return Endless(abs(number) if name == "abs" else number, x.variant or name == "round")
 
 
 BUILTINS = {name: _wrap(fn, name) for name, fn in _FUNCS.items()}

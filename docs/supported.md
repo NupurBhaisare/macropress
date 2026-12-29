@@ -20,12 +20,20 @@ differs from Excel, a run that meets the difference says so in its report, under
   `With`, `GoTo` and labels, `Exit`, `End`, `Erase`, the `Mid` statement and the `Error` statement
 - `On Error GoTo label`, `On Error Resume Next`, `On Error GoTo 0`, `Resume`, `Resume Next` and the `Err` object, with
   VBA's error numbers (for example 9, subscript out of range; 11, division by zero; 13, type mismatch; 1004 from Excel)
+- A division by zero that `On Error` lets the macro go on from. As in Excel, `d = a / b` with `d` a Double or Single and
+  neither side a Variant leaves an infinity in `d`, not its old value (0 / 0 leaves what is not a number): a cell given it
+  shows `#NUM!`, and sums, comparisons, `Abs`, `Int`, `Round` and the like work with it. So it is with sums of numbers
+  around the division (`d = 1 - a / b`). `d` stays as it was where the division is given to a function
+  (`d = Round(a / b, 2)`, `d = IIf(b = 0, 0, a / b)`), where a Variant takes part, and where `d` is a public variable of an
+  object. What is not known stops the run: such a `d` as text, given to a cell in an array, or in a sum that has no answer
+  (`d - d`). One difference: a sum of Doubles past 1.8E+308 leaves the old value too, where VBA leaves an infinity
 - Variants and VBA's conversions between them, `Empty`, `Null`, `Nothing`, error values, arrays with any bounds,
-  `Currency` with its four decimals and its own rules of arithmetic, and dates as VBA stores them
+  `Currency` with its four decimals and its own rules of arithmetic, and dates as VBA stores them. `Nothing` where a
+  value is wanted is error 91, and 1004 given to a cell
 - Whole numbers, with one difference from VBA: MacroPress has a single whole-number type. A variable declared
   `Integer` or `Long` overflows where VBA's does, but `TypeName` and `VarType` go by the number's size (a small
   `Long` reads as `Integer`), and two Integers whose sum or product passes 32,767 give the number, where VBA stops
-  with error 6
+  with error 6. A `Single` is kept as a Double, with a Double's digits and range
 - Sheet and `ThisWorkbook` modules: a sheet module's unqualified `Range` is its own sheet, `Me`, and code names
   (`Sheet1.Range("A1")`)
 - `Collection`, made by `New Collection` or `Dim c As New Collection` (which makes a new one whenever it is used
@@ -36,12 +44,34 @@ differs from Excel, a run that meets the difference says so in its report, under
   itself. `For Each` takes the item it goes to next before the loop's body runs, so an item added right after the
   one it is on is passed over. A key with characters beyond ASCII and Latin-1's letters stops the run, as does a
   `For Each` that removes the item it goes to next
+- Class modules: `New Person`, `Dim p As New Person`, public variables, methods, `Property Get`, `Let` and `Set`, `Me`,
+  `Friend` members, `Class_Initialize`, a default member, `For Each` over a class that hands out its Collection's
+  `[_NewEnum]`, `TypeOf ... Is`, and the object a class with `VB_PredeclaredId` has under its own name. Each object has
+  its own variables and its own `Static` ones. An error a method does not handle reaches the procedure that called it.
+  A member used through a variable declared `As Object` or `Variant` in a way it does not allow gives Excel's error:
+  438 for one that is missing or `Private`, 448 to 451 for wrong arguments and for a property that cannot be given a
+  value. Through a variable declared `As Person` VBA does not compile it, and the run stops before it starts
+- Arrays declared `As New`: an element is made when it is first used. `For Each`, and a Variant given the array, find
+  `Nothing` where none was made yet
+- `p.Name(i) = value` with procedures of the project on both sides of the `=`: they run in Excel's order, which depends
+  on how `p` is declared. An order that was not recorded stops the conversion
+- `Property` procedures in standard, sheet and `ThisWorkbook` modules, with or without arguments. A sheet's own public
+  procedures also answer through what holds the sheet: a variable declared `As Object`, `ActiveSheet`, `Worksheets(1)`
+- `Type ... End Type`, with fields of any type, nested, in arrays and with arrays inside: copied when assigned, itself
+  when passed to a procedure or named in a `With`. What VBA does not compile (a Type put in a Variant or a Collection,
+  compared or passed `ByVal`, or a `Private` one in a `Public` procedure) stops the run
+- `String * n`: always n characters, cut or filled up with spaces
 
 Not modelled: `Scripting.Dictionary` (it exists only in Excel for Windows, where its answers have not been recorded),
-class modules (`New MyClass`), `Property` procedures, user-defined types (`Type ... End Type`), UserForms, calling a
-function that a `Declare` statement brings in from a library (the statement itself is read), file statements (`Open`,
-`Print #`, `Close`), and `GoSub`. A constant of VBA or Excel that MacroPress does not know (`vbSomething`,
-`xlSomething`) stops the conversion: it is never read as an empty variable.
+UserForms, calling a function that a `Declare` statement brings in from a library (the statement itself is read), file
+statements (`Open`, `Print #`, `Close`), and `GoSub`. Of class modules: `Implements`, a class's own events (`Event`,
+`RaiseEvent`), a `WithEvents` variable whose events have procedures, a `Class_Terminate` that does more than let go of
+the class's own variables (Excel runs it the moment the last reference goes), a whole array declared `As New` passed to a
+procedure, an object given without `Set` to a `Property Let` whose value is declared as an object, and an item of the
+array a property gives, or one given a value from outside (`p.List(0) = 5`, where `p` is declared `As Person`). Of a
+Type: `Len`, `LSet`, and a field straight from the function that gives it (`MakePoint(5, 6).Y`). A constant of VBA or
+Excel that MacroPress does not know (`vbSomething`, `xlSomething`) stops the conversion: it is never read as an empty
+variable.
 
 ## VBA functions
 

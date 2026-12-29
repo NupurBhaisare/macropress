@@ -799,6 +799,8 @@ class Sheet(VBAObject):
                 if len(cell1.areas) > 1:
                     raise VBARuntimeError(1004, "Method 'Range' of object '_Worksheet' failed")
                 return Range(cell1.sheet, *cell1.rect)
+            if cell1 is NOTHING:
+                raise VBARuntimeError(1004, "Method 'Range' of object '_Worksheet' failed")
             return self.range_from_text(to_str(cell1))
         a = cell1 if isinstance(cell1, Range) else self.range_from_text(to_str(cell1))
         b = cell2 if isinstance(cell2, Range) else self.range_from_text(to_str(cell2))

@@ -20,9 +20,11 @@ T("TNum", "round1", "N: Round(2.5)", "N: Round(2.675, 2)", "x = 1 / 3", "S: CStr
 ```
 
 A test has a module, a name and lines of VBA. A line that starts with `S:`, `N:`, `V:`, `E:` or `X:` is a probe: it
-writes one answer (as text, as a number, as type and value, as the error number of a statement) to the test's row of
-the `Out` sheet. Each test runs under `On Error Resume Next`, on a fresh copy of the workbook in MacroPress and one
-after another in Excel, so a test must not lean on what another left behind.
+writes one answer (as text, as a number, as type and value, as the error number of a statement) to the test's row of the
+`Out` sheet. `class_module(name, source)` adds a class module to the workbook, or the code of a sheet or of
+ThisWorkbook; what a test's module declares goes in `MODULE_HEADERS`. Each test runs under `On Error Resume Next`, on a
+fresh copy of the workbook in MacroPress and one after another in Excel, so a test must not lean on what another left
+behind.
 
 ## When an answer differs
 

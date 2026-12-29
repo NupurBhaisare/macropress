@@ -75,15 +75,12 @@ the invoice example's `LowerPrices` allows.
 
 ## Good first issues
 
-- Formula functions that are used everywhere but not calculated yet: `TEXT`, `CELL`, `RANDARRAY`. Excel's functions
+- Formula functions that are used everywhere but not calculated yet: `CELL`, `RANDARRAY`. Excel's functions
   live in [macropress/formula.py](macropress/formula.py) (the core, with `LET` and `LAMBDA`),
   [macropress/library.py](macropress/library.py) (rounding, dates, text, statistics, finance) and
   [macropress/arrays.py](macropress/arrays.py) (the ones that make and shape arrays, and `LAMBDA`'s helpers), each
   written to answers recorded from Excel; the [roadmap](docs/roadmap.md) (group 2) lists their edge cases.
-- More `Format` patterns (`"yyyy-mm-dd hh:nn"`, `"0%"`, `"mmm yyyy"`, ...).
-- `Range.Delete` and `Range.Insert`, moving every reference to the cells they move.
-- User-defined types (`Type ... End Type`): today they fail as a converter error, and should at least stop as
-  `not modelled`.
+- What is left of class modules: `Implements`, a class's own events, and `Class_Terminate`.
 - Listing ActiveX command buttons with the form-control buttons.
 - A VBA parser that runs on Python 3.12 and later, which would lift MacroPress's biggest limit.
 

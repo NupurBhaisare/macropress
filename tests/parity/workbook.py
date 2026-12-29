@@ -24,7 +24,8 @@ def build(folder, with_macros=True):
     vba.mkdir(parents=True, exist_ok=True)
     if with_macros:
         for name, source in sources.items():
-            (vba / f"{name}.bas").write_text(source, encoding="utf-8")
+            kind = "cls" if "Attribute VB_Base" in source else "bas"  # a class, or a sheet's or the workbook's module
+            (vba / f"{name}.{kind}").write_text(source, encoding="utf-8")
     else:
         builder.vba_project = lambda modules, project_id: b""
     spec = {"sheets": probes.sheets(index), "styles": probes.STYLES, "names": probes.NAMES}

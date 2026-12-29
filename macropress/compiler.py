@@ -21,10 +21,11 @@ class Var:
 
 
 class Instr:
-    __slots__ = ("op", "a", "b", "c", "line", "depth")
+    __slots__ = ("op", "a", "b", "c", "line", "depth", "withs")
 
-    def __init__(self, op, a=None, b=None, c=None, line=0, depth=0):
+    def __init__(self, op, a=None, b=None, c=None, line=0, depth=0, withs=()):
         self.op, self.a, self.b, self.c, self.line, self.depth = op, a, b, c, line, depth
+        self.withs = withs  # the objects of the With blocks it stands in, as expressions
 
 
 class Compiled:
@@ -38,13 +39,14 @@ class Compiler:
         self.code = []
         self.labels = {}
         self.depth = 0
+        self.withs = ()
         self.loop_exits = []  # stack of (kind, [instr indexes to patch])
         self.decls = []
         self.lines = set()
         self.next_id = 0
 
     def emit(self, op, a=None, b=None, c=None, line=0):
-        self.code.append(Instr(op, a, b, c, line, self.depth))
+        self.code.append(Instr(op, a, b, c, line, self.depth, self.withs))
         if line:
             self.lines.add(line)
         return len(self.code) - 1
@@ -130,9 +132,11 @@ class Compiler:
         elif isinstance(s, n.With):
             self.emit("with_push", s.obj, line=s.line)
             self.depth += 1
+            self.withs = (*self.withs, s.obj)
             self.block(s.body)
             self.emit("with_pop")
             self.depth -= 1
+            self.withs = self.withs[:-1]
         elif isinstance(s, n.Select):
             sid = self.new_id()
             self.emit("select", sid, s.subject, line=s.line)

@@ -144,6 +144,11 @@ The first public release.
   - `ListObjects`: `ListRows.Add` and `Delete`, `DataBodyRange` and the other parts of a table, `ListColumns`. Tables grow
     when a macro writes below or beside them, calculated columns fill themselves, and formulas read tables by name
     (`Orders[Qty]`, `[@Qty]`).
+- **Class modules, `Property` procedures and `Type ... End Type`**, recorded from Excel first (54 more tests in the parity
+  suite, 464 answers): `New Person` and `As New`, public variables, methods, `Property Get`, `Let` and `Set`, `Me`,
+  `Class_Initialize`, default members, `For Each` over a class, `TypeOf ... Is`, and the errors VBA gives for a member
+  used in a way it does not allow; a sheet's own public procedures; Types nested, in arrays and copied when assigned;
+  `String * n`. What is left out is in [docs/supported.md](docs/supported.md).
 
 ### Fixed
 
@@ -156,6 +161,19 @@ Found by running those macros in both Excel and MacroPress and comparing every a
   area whole; MacroPress cut it down.
 - **`Rows.Item(2)` and `Columns.Item("B")` of a range** gave one cell instead of the row or column, and
   `Columns("1")` gave a column where Excel stops with error 1004.
+- **`Nothing` used where a value is wanted** (`x & "a"`, `x = 1`, `CStr(x)`, `n = x`) was error 13 (Type mismatch). It is
+  error 91, as in Excel, and 1004 when a cell is given it.
+- **A division by zero that `On Error Resume Next` passes over** left a Double or a Single as it was. VBA leaves it
+  infinite where nothing but sums of numbers stands around the division (26 more tests): after `d = a / b`, `d > 1E+300` is
+  True and a cell given it shows `#NUM!`. It is as it was after `d = Round(a / b, 2)`, `d = IIf(b = 0, 0, a / b)`, or with
+  a Variant on either side. Where what VBA goes on to answer is not known, the run stops.
+- **A variable or a constant named with its module**, `Module2.Total`, stopped the run as a variable not defined.
+- **`Static Sub`** with neither `Private` nor `Public` before it did not keep its variables from one call to the next.
+- **A Currency compared with a number past its range** (`c < 1E+300`) was error 6, and `Exp(1000)` an error of the
+  converter's own; that one is error 6 now.
+- **What `For Each` leaves in its variable** once it is through: a Variant is `Empty`, where it kept the last item.
+- **Rows and columns named by text**: `Cells(1, "2")` gave a cell, where Excel stops with error 1004, and
+  `Columns("XFE")` and `Columns("")` are error 13. `Cells(1, "$B")` is column B.
 - **Ranges named backwards in a formula** (`=SUM(B9:A1)`) were taken as empty: the sum was 0. They are the same cells
   from any corner, and `Formula` gives them back in order (`=SUM(A1:B9)`), also after a fill makes one end pass the
   other.

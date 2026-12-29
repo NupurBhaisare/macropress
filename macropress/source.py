@@ -18,12 +18,19 @@ class Project:
 
 
 def module_kind(code):
-    if re.search(r"^\s*VERSION\s+1\.0\s+CLASS", code, re.M | re.I):
-        return "class"
+    if re.search(r'^\s*VERSION\s+5|^Attribute VB_Base\s*=\s*"0\{[^}"]*\}\{', code, re.M | re.I):
+        return "form"
     if re.search(r'^Attribute VB_Base\s*=\s*"0\{00020819', code, re.M):
         return "workbook"  # ThisWorkbook, whatever this Excel's language calls it
     if re.search(r'^Attribute VB_Base\s*=\s*"0\{000208', code, re.M):
         return "document"  # a sheet's module
+    if re.search(r"^\s*VERSION\s+1\.0\s+CLASS|^Attribute VB_PredeclaredId\s*=", code, re.M | re.I):
+        if re.search(r"^Attribute VB_Base\s*=", code, re.M) or not all(
+            re.search(rf"^Attribute VB_{name}\s*=\s*True", code, re.M | re.I) for name in ("PredeclaredId", "Exposed")
+        ):
+            return "class"
+        # exported, the workbook's and the sheets' modules name no base, but are the ones with an object of their own
+        return "workbook" if re.search(r'^Attribute VB_Name\s*=\s*"ThisWorkbook"', code, re.M) else "document"
     return "standard"
 
 

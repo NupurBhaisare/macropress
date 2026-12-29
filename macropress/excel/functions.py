@@ -8,7 +8,9 @@ from .. import entry, formula as fx
 from ..errors import VBANotImplemented, VBARuntimeError
 from ..values import (
     EMPTY,
+    NOTHING,
     NULL,
+    Endless,
     VBAArray,
     VBAObject,
     XLError,
@@ -169,7 +171,11 @@ class WorksheetFunction(VBAObject):
             if fx._ARGUMENTS.get(fname, (0, 0, 1, ""))[3][i : i + 1] == "r":
                 raise VBANotImplemented(f"{label} given an array where a formula must have a reference")
             return ("const", self._looked_in(a))
+        if isinstance(a, Endless) and early and a.infinity():
+            raise WorksheetFunctionError(fname.title())
         v = default_value(a)
+        if v is NOTHING and early and one_value:
+            raise VBARuntimeError(91, "Object variable or With block variable not set")
         if v is EMPTY:
             return ("missing",)  # as an argument left empty in a formula: 0, and counted by COUNTA
         if v is NULL:
@@ -417,6 +423,8 @@ def _in_formula(v):
         return v
     if is_numeric_value(v):
         return float(v)
+    if v is NOTHING:  # by itself or in an array (TNothing no_sums)
+        raise VBARuntimeError(5, "Invalid procedure call or argument")
     raise VBANotImplemented(f"a {type(v).__name__} given to a worksheet function")
 
 

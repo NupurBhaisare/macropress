@@ -11,7 +11,8 @@ from pathlib import Path
 import pytest
 
 import macropress
-from macropress import runtime
+from macropress import codegen, runtime
+from macropress.source import from_workbook
 
 EXAMPLES = Path(__file__).resolve().parent.parent / "examples"
 NOW = dt.datetime(2026, 4, 1, 9, 30)
@@ -33,6 +34,32 @@ def test_each_example_workbook_is_what_its_sources_build(name):
     }
     with zipfile.ZipFile(EXAMPLES / name / f"{name}.xlsm") as z:
         assert {part: z.read(part) for part in z.namelist()} == built
+
+
+def test_the_builder_writes_class_modules_and_a_sheets_own_code_as_a_workbook_keeps_them(tmp_path):
+    build = _builder()
+    folder = tmp_path / "vba"
+    folder.mkdir()
+    head = 'Attribute VB_Name = "{}"\nAttribute VB_Base = "{}"\nAttribute VB_PredeclaredId = {}\n'
+    (folder / "Thing.cls").write_text(head.format("Thing", build.CLASS_BASE, "False") + "Public Size As Long\n")
+    sheet = "Property Get Area() As Long\nArea = 6\nEnd Property\n"
+    (folder / "Sheet1.cls").write_text(head.format("Sheet1", build.SHEET_BASE, "True") + sheet)
+    code = 'Sub Test()\nDim t As New Thing\nt.Size = Sheet1.Area\nRange("A1").Value = t.Size\nEnd Sub\n'
+    (folder / "Module1.bas").write_text('Attribute VB_Name = "Module1"\n' + code)
+    path = tmp_path / "book.xlsm"
+    build.write_workbook(path, build.build_workbook("book", {"sheets": [("One", [8], [], [])]}, folder=folder))
+    project = from_workbook(str(path))
+    assert {m.name: m.kind for m in project.modules.values()} == {
+        "ThisWorkbook": "workbook",
+        "Sheet1": "document",
+        "Module1": "standard",
+        "Thing": "class",
+    }
+    namespace = {}
+    exec(codegen.convert(project, "book.xlsm", [(None, "Test")]), namespace)
+    ctx = runtime.Context(str(path))
+    namespace["Test"](ctx)
+    assert ctx.snapshot()["sheets"]["One"]["cells"]["A1"][1] == 6
 
 
 def _press(tmp_path, name, buttons, answers=()):

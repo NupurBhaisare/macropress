@@ -119,8 +119,147 @@ class ControlFlow(Runner):
         out = self.prints('With Range("B2")\n.Value = 7\nDebug.Print .Row & "," & .Column & "," & .Value\nEnd With')
         self.assertEqual(out, ["2,2,7"])
 
+    def test_with_looks_its_object_up_once(self):
+        body = (
+            'With ActiveSheet\nWorksheets("Sheet2").Activate\n.Range("A1").Value = 5\nEnd With\n'
+            'With Range("A1").CurrentRegion\nRange("A2").Value = 6\nDebug.Print .Rows.Count\nEnd With\n'
+            'Debug.Print ActiveSheet.Name, Worksheets("Sheet1").Range("A1").Value, Worksheets("Sheet2").Range("A1").Value'
+        )
+        self.assertEqual(self.prints(body, sheets=("Sheet1", "Sheet2")), ["1", "Sheet2 5 "])
+
+    def test_for_each_leaves_an_object_variable_nothing_once_it_is_through(self):
+        body = (
+            'Dim c As Range, w As Worksheet\nFor Each c In Range("A1:A3")\nNext\nDebug.Print c Is Nothing\n'
+            'For Each c In Range("A1:A3")\nIf c.Row = 2 Then Exit For\nNext\nDebug.Print c.Row\n'
+            "Last w\nDebug.Print w Is Nothing\nEnd Sub\nSub Last(w As Worksheet)\nFor Each w In Worksheets\nNext"
+        )
+        self.assertEqual(self.prints(body), ["True", "2", "True"])
+
+    def test_for_each_leaves_a_variant_empty_once_it_is_through(self):
+        body = (
+            "Dim v, c As New Collection, s\nFor Each v In c\nNext\nDebug.Print IsEmpty(v)\nc.Add 4\nFor Each v In c\nNext\n"
+            "Debug.Print IsEmpty(v)\nFor Each v In Array(1, 2)\nNext\nDebug.Print IsEmpty(v)\n"
+            'For Each v In Range("A1:A2")\nNext\nDebug.Print IsEmpty(v)\nFor Each u In Array(1, 2)\nIf u = 2 Then Exit For\n'
+            "Next\nDebug.Print u"
+        )
+        self.assertEqual(self.prints(body), ["True", "True", "True", "True", "2"])
+
 
 class ErrorHandling(Runner):
+    def test_a_division_by_zero_leaves_its_result_in_a_double(self):
+        start = "Dim d As Double, s As Single, l(1 To 2) As Double, z As Double, n As Long, v\nd = 5\nl(2) = 5\nn = 5\nv = 5\n"
+        rest = "On Error Resume Next\n"
+        for lines, out in (
+            ("d = 1 / z\nDebug.Print Err.Number, d > 1E+300, d = d", "11 True True"),
+            ("d = -1 / z\nDebug.Print d < -1E+300", "True"),
+            ("d = (1 / z) * 100 - 1\nDebug.Print d > 1E+300", "True"),
+            ("d = 1 / n / z\nDebug.Print d > 1E+300", "True"),
+            ("s = 1 / z\nl(1) = 1 / z\nDebug.Print s > 9, l(1) > 9, l(2)", "True True 5"),
+            ("d = 1 / z\nErr.Clear\nd = d + 1\nl(1) = d\nDebug.Print Err.Number, d > 9, l(1) > 9", "0 True True"),
+            ('d = 1 / z\nErr.Clear\nRange("A1").Value = d\nDebug.Print Err.Number, Range("A1").Text', "0 #NUM!"),
+            ("d = 0 / z\nDebug.Print Err.Number, d = d, d <> 5, d > 5, d <= 5", "6 False True False False"),
+            ("d = 1 / z - 1 / z\nDebug.Print Err.Number, d = d", "11 False"),
+            ("d = Abs(-1 / z)\nDebug.Print d > 9", "True"),
+            ("d = 1 / -z\nDebug.Print d < -9", "True"),
+            ("d = 1 / z\nDebug.Print IsNumeric(d), Round(d, 2) > 9, Abs(-d) > 9, 1 / d", "True True True 0"),
+            ("d = 1 / z\nw = d\nDebug.Print TypeName(w), w > 9, w = d, 1 / w", "Double True True 0"),
+            ("d = 1 / z\nw = d\nl(2) = w + 1\nDebug.Print Err.Number, l(2)", "6 5"),
+            ("d = 1 / z\nn = d\nDebug.Print Err.Number, n", "6 5"),
+            ('d = 1 / WorksheetFunction.Sum(Range("A1:A3"))\nDebug.Print d > 9', "True"),
+            ('d = 1 - 3 / WorksheetFunction.Sum(Range("A1:A3"))\nDebug.Print d < -9', "True"),
+            # with a Variant on either side, or to take it, the old value stays; in another type too, and where the
+            # division is given to a function
+            ("d = Round(1 / z, 2)\nDebug.Print d, Err.Number", "5 11"),
+            ("d = IIf(z = 0, 0, 1 / z)\nDebug.Print d, Err.Number", "5 11"),
+            ("d = (1 / z) ^ 2\nDebug.Print d", "5"),
+            ('d = 1 / Application.Sum(Range("A1:A3"))\nDebug.Print d', "5"),
+            ("d = 1 / w\nn = 1 / z\nv = 1 / z\nDebug.Print d, n, v", "5 5 5"),
+            ('d = 1 / Range("B1").Value\nDebug.Print d', "5"),
+            ("d = Half(z)\nDebug.Print d, Err.Number", "5 11"),
+        ):
+            with self.subTest(lines):
+                half = "Function Half(x As Double) As Double\nHalf = 1 / x\nEnd Function\n"
+                self.assertEqual(self.run_vba(f"{half}Sub Test()\n{start}{rest}{lines}\nEnd Sub\n")[0], [out])
+        body = f"{start}On Error GoTo bad\nd = 1 / z\nExit Sub\nbad:\nDebug.Print d > 1E+300"
+        self.assertEqual(self.prints(body), ["True"])
+
+    def test_what_a_failed_division_leaves_is_refused_where_vbas_answer_is_not_known(self):
+        code = "Sub Test()\nDim d As Double, z As Double, c As Currency, v\nOn Error Resume Next\nd = {}\n{}\nEnd Sub\n"
+        code += "Function Two() As Double\nTwo = 2\nEnd Function\n"
+        for value, line in (
+            ("1 / z", "Debug.Print d"),
+            ("1 / z", "Debug.Print CStr(d)"),
+            ("1 / z", "c = d"),
+            ("1 / z", "v = d - d"),
+            ("1 / z", "v = d / z"),
+            ("1 / z", 'Range("A1:B1").Value = Array(d, 1)'),
+            ("0 / z", "Debug.Print Abs(d) > 1"),
+            ("0 / z", "Debug.Print TypeName(d)"),
+            ("Two() + 1 / z", "Debug.Print d > 1"),
+            ("Abs(1 / z) + 1", "Debug.Print d > 1"),
+        ):
+            with self.subTest((value, line)), self.assertRaisesRegex(VBANotImplemented, "by a division by zero"):
+                self.run_vba(code.format(value, line))
+
+    def test_whose_double_a_failed_division_changes(self):
+        code = (
+            "Dim Total As Double\nPrivate Type Pair\nX As Double\nEnd Type\nSub Test()\nDim d As Double, p As Pair, b As New Box\n"
+            "On Error Resume Next\nd = 5\nShare d\nAdd\nDebug.Print d > 9, Total > 9, Half(0), Held(0)\n"
+            "With p\n.X = 1 / d\n.X = 1 / 0\nEnd With\nDebug.Print p.X > 9\n"
+            "b.Size = 5\nb.Size = 1 / 0\nDebug.Print b.Size, b.Own(0)\nModule1.Total = 5\nModule1.Total = 1 / 0\nDebug.Print Total > 9\nEnd Sub\n"
+            "Sub Share(x As Double)\nx = 1 / 0\nEnd Sub\nSub Add()\nTotal = 1 / 0\nEnd Sub\n"
+            "Function Half(ByVal x As Double) As Double\nOn Error Resume Next\nHalf = 5\nHalf = 1 / x\nHalf = IIf(Half > 9, 1, 2)\nEnd Function\n"
+            "Function Held(ByVal x As Double) As Boolean\nStatic h As Double\nOn Error Resume Next\nh = 1 / x\nHeld = h > 9\nEnd Function\n"
+        )
+        own = "Function Own(ByVal x As Double) As Boolean\nOn Error Resume Next\nSize = 1 / x\nOwn = Size > 9\nEnd Function\n"
+        out = self.run_vba(code, modules=[class_module("Box", f"Public Size As Double\n{own}")])[0]
+        self.assertEqual(out, ["True True 1 True", "True", "5 True", "True"])
+
+    def test_a_variable_or_constant_named_with_its_module(self):
+        other = ("Module2", "Public total As Double\nPublic Const MOST = 9\nPrivate hidden\nPublic both\n")
+        body = "Module2.total = 5\nModule2.total = Module2.total + Module2.MOST\nDebug.Print total, module2.Total"
+        for explicit in ("", "Option Explicit\n"):
+            out = self.run_vba(f"{explicit}Sub Test()\n{body}\nEnd Sub\n", modules=[other])[0]
+            self.assertEqual(out, ["14 14"])
+        for name, error, why in (
+            ("hidden", VBACompileError, "Private"),
+            ("both", VBANotImplemented, "another both is declared"),
+        ):
+            with self.subTest(name), self.assertRaisesRegex(error, why):
+                self.run_vba(f"Dim both\nSub Test()\nDebug.Print Module2.{name}\nEnd Sub\n", modules=[other])
+
+    def test_a_static_procedure_keeps_its_variables_whatever_its_scope(self):
+        for scope in ("", "Private ", "Public "):
+            code = f"Sub Test()\nGo\nGo\nEnd Sub\n{scope}Static Sub Go()\nDim n As Long\nn = n + 1\nDebug.Print n\nEnd Sub\n"
+            self.assertEqual(self.run_vba(code)[0], ["1", "2"])
+
+    def test_a_currency_against_a_number_past_its_range(self):
+        self.assertEqual(
+            self.prints("Dim c As Currency\nc = 5\nDebug.Print c < 1E+300, c > -1E+300, c = 1E+15"), ["True True False"]
+        )
+
+    def test_exp_past_the_largest_double_is_error_6(self):
+        with self.assertRaises(VBARuntimeError) as caught:
+            self.prints("x = Exp(1000)")
+        self.assertEqual(caught.exception.number, 6)
+
+    def test_a_procedure_that_ends_in_its_handler_leaves_err_clear(self):
+        code = (
+            "Sub Fail(n)\nOn Error GoTo bad\nx = 1 / 0\nExit Sub\nbad:\nDebug.Print Err.Number\nIf n = 1 Then Exit Sub\nEnd Sub\n"
+            "Function Tried()\nOn Error GoTo bad\nTried = 1 / 0\nExit Function\nbad:\nTried = Err.Number\nEnd Function\n"
+            "Sub Test()\nFail 1\nDebug.Print Err.Number\nFail 2\nDebug.Print Err.Number\nDebug.Print Tried() & Err.Number\nEnd Sub\n"
+        )
+        self.assertEqual(self.run_vba(code)[0], ["11", "0", "11", "0", "110"])
+
+    def test_a_for_each_that_cannot_start_goes_to_the_handler(self):
+        body = (
+            "Dim o As Object, x\nOn Error GoTo bad\nFor Each x In o\nDebug.Print x\nNext\nDebug.Print 1\nExit Sub\n"
+            "bad:\nDebug.Print Err.Number\n"
+        )
+        self.assertEqual(self.prints(body + "Resume done\ndone:"), ["424"])
+        with self.assertRaisesRegex(VBANotImplemented, "Resume Next after a loop"):
+            self.prints(body + "Resume Next")
+
     def test_resume_next_keeps_stale_value(self):
         out = self.prints("On Error Resume Next\nx = 5\nx = 1 / 0\nDebug.Print x\nDebug.Print Err.Number")
         self.assertEqual(out, ["5", "11"])
@@ -383,7 +522,7 @@ class Values(Runner):
             ('Set d = CreateObject("Scripting.Dictionary")', "only in Excel for Windows"),
             ("Set c = New Collection\nc.Add 1, ChrW(1046)", "Collection key"),
             ("Set c = New Collection\nc.Add 1\nc.Add 2\nFor Each x In c\nc.Remove 2\nNext", "the item it goes to next"),
-            ("Dim c(2) As New Collection", "an array of new objects"),
+            ("Dim c(2) As New Collection\nx = Join(c)", "array of new objects .As New., used as a whole"),
         ):
             with self.subTest(body), self.assertRaisesRegex(VBANotImplemented, why):
                 self.prints("On Error Resume Next\n" + body)
@@ -1424,7 +1563,391 @@ class MovingFormulas(Runner):
         self.assertEqual(self.prints(body), ["=D3+1 2 "])
 
 
-GROUPS = [ControlFlow, ErrorHandling, Values, Procedures, ExcelModel, MovingFormulas]
+def class_module(name, code, base="FCFB3D2A-A0FA-1068-A738-08002B3371B5", own_object=False):
+    """A module with an object of its own, as a workbook keeps it: a class, or with `base` a sheet's or the workbook's."""
+    head = (
+        f'Attribute VB_Name = "{name}"\nAttribute VB_Base = "0{{{base}}}"\nAttribute VB_PredeclaredId = {own_object}\n'
+    )
+    return name, head + code
+
+
+PERSON = class_module(
+    "Person",
+    """Option Explicit
+Private mName As String
+Public Age As Long
+Public Boss As Person
+Private mKids As Collection
+Private Sub Class_Initialize()
+    mName = "nobody"
+    Set mKids = New Collection
+End Sub
+Public Property Get Name() As String
+Attribute Name.VB_UserMemId = 0
+    Name = mName
+End Property
+Public Property Let Name(ByVal value As String)
+    mName = value
+End Property
+Public Property Get Upper() As String
+    Upper = UCase(Me.Name)
+End Property
+Public Property Get Kid(ByVal i As Variant) As Person
+    Set Kid = mKids(i)
+End Property
+Public Property Set Kid(ByVal i As Variant, ByVal who As Person)
+    mKids.Add who, CStr(i)
+End Property
+Public Property Get Kids() As Collection
+    Set Kids = mKids
+End Property
+Public Property Get NewEnum() As IUnknown
+Attribute NewEnum.VB_UserMemId = -4
+    Set NewEnum = mKids.[_NewEnum]
+End Property
+Public Function Greet(ByRef count As Long, Optional ByVal greeting As String = "Hello") As String
+    Static calls As Long
+    calls = calls + 1
+    count = count + 1
+    Greet = greeting & " " & mName & calls
+End Function
+Public Function Share(ByVal parts As Double) As Double
+    Share = Age / parts
+End Function
+Friend Function Whisper() As String
+    Whisper = "psst"
+End Function
+Private Sub Inner()
+End Sub
+""",
+)
+
+
+class ClassesAndTypes(Runner):
+    """Class modules, Property procedures, and Type ... End Type."""
+
+    def with_classes(self, body, *modules, header="Option Explicit\n"):
+        return self.run_vba(f"{header}Sub Test()\n{body}\nEnd Sub\n", modules=modules or (PERSON,))[0]
+
+    def refuses(self, error, message, body, *modules, header=""):
+        with self.subTest(body), self.assertRaisesRegex(error, message):
+            self.with_classes(body, *modules, header=header)
+
+    def test_an_object_of_a_class_has_its_own_variables_properties_and_methods(self):
+        body = (
+            "Dim p As Person, q As Person, n As Long\nSet p = New Person\nDebug.Print p.Name, p.Age\n"
+            'p.Name = "Ann"\np.Age = 41\nn = 5\nDebug.Print p.Greet(n), p.Greet(n, "Hi"), n, p.Upper\n'
+            'Set q = p\nq.Name = "Zed"\nDebug.Print p.Name, p Is q, q Is Nothing\nSet q = New Person\n'
+            "Debug.Print p.Name, q.Name, q.Greet(n), p Is q, TypeName(q), TypeOf q Is Person, p.Whisper\n"
+            'Set p.Boss = q\nWith p.Boss\n.Name = "Eve"\n.Age = .Age + 2\nEnd With\nDebug.Print q.Name, q.Age'
+        )
+        self.assertEqual(
+            self.with_classes(body),
+            [
+                "nobody 0",
+                "Hello Ann1 Hi Ann2 7 ANN",
+                "Zed True False",
+                "Zed nobody Hello nobody1 False Person True psst",
+                "Eve 2",
+            ],
+        )
+
+    def test_dim_as_new_makes_the_object_when_it_is_used_and_again_after_nothing(self):
+        counted = class_module(
+            "Counted", "Public Id As Long\nPrivate Sub Class_Initialize()\nMade = Made + 1\nId = Made\nEnd Sub\n"
+        )
+        body = (
+            "Dim c As New Counted\nDebug.Print Made\nDebug.Print c.Id, Made\nSet c = Nothing\nDebug.Print Made\n"
+            "Debug.Print c Is Nothing, c.Id"
+        )
+        out = self.with_classes(body, counted, header="Public Made As Long\n")
+        self.assertEqual(out, ["0", "1 1", "1", "False 2"])
+        body = (  # each element of an array likewise
+            "Dim c(1 To 2) As New Counted, d() As New Counted\nDebug.Print c(2).Id, c(1).Id, c(2).Id, UBound(c)\nSet c(1) = Nothing\n"
+            "Debug.Print c(1).Id\nReDim d(1)\nd(1).Id = 9\nReDim Preserve d(2)\nDebug.Print d(1).Id, d(2).Id\nErase c\nDebug.Print c(2).Id"
+        )
+        out = self.with_classes(body, counted, header="Public Made As Long\n")
+        self.assertEqual(out, ["1 2 1 2", "3", "9 5", "6"])
+        body = (  # gone through or copied, the array gives Nothing where no object was made yet, and makes none
+            "Dim c(1 To 2) As New Counted, x, s\nc(2).Id = 8\nFor Each x In c\ns = s & TypeName(x)\nNext\nx = c\n"
+            "Debug.Print s, x(1) Is Nothing, x(2).Id, Made, c(1).Id"
+        )
+        out = self.with_classes(body, counted, header="Public Made As Long\n")
+        self.assertEqual(out, ["NothingCounted True 8 1 2"])
+        header = "Public Made As Long\nSub Take(list() As Counted)\nEnd Sub\n"
+        self.refuses(VBANotImplemented, "used as a whole", "Dim c(1) As New Counted\nTake c", counted, header=header)
+
+    def test_objects_in_arrays_and_collections_and_a_class_gone_through_with_for_each(self):
+        body = (
+            "Dim team(1 To 2) As Person, p As New Person, k As Variant, i As Long, c As New Collection\n"
+            'For i = 1 To 2\nSet team(i) = New Person\nteam(i).Name = "T" & i\nc.Add team(i)\nSet p.Kid(i) = team(i)\nNext\n'
+            'c(2).Name = "changed"\nDebug.Print team(1).Name, team(2).Name, p.Kid("1").Name, p.Kids(2).Name, p.Kids.Count\n'
+            "For Each k In p\nDebug.Print k.Name\nNext\nErase team\nDebug.Print team(1) Is Nothing"
+        )
+        self.assertEqual(self.with_classes(body), ["T1 changed T1 changed 2", "T1", "changed", "True"])
+
+    def test_the_default_member_stands_for_the_object_where_a_value_is_wanted(self):
+        body = (
+            'Dim p As New Person, o As Object, x As Variant\np.Name = "Ann"\nSet o = p\nx = o\no = "Bea"\n'
+            'Debug.Print p & "!", x, p = "Bea"\nRange("A1").Value = p\nDebug.Print Range("A1").Value\nSet x = p\nDebug.Print x.Age'
+        )
+        self.assertEqual(self.with_classes(body), ["Bea! Ann True", "Bea", "0"])
+
+    def test_an_error_in_a_method_reaches_whoever_called_it(self):
+        code = (
+            "Function Tried(p As Person) As String\nOn Error GoTo Failed\nTried = p.Share(0)\nExit Function\n"
+            'Failed:\nTried = "caught" & Err.Number\nEnd Function\n'
+            "Sub Test()\nDim p As New Person, o As Object, x\np.Age = 6\nDebug.Print Tried(p)\nSet o = p\n"
+            "On Error Resume Next\n{}\nEnd Sub\n"
+        )
+        late = [
+            "x = o.Missing",
+            "o.Inner",
+            "x = o.mName",
+            "x = o.Whisper",
+            'o.Upper = "x"',
+            "x = o.Upper(1)",
+            "x = o.Age(1)",
+            "o.Share 1, 2",
+            "Set o.Upper = o",
+            "Set o.Age = o",
+            "x = o.Share()",
+            "x = o.Share(1, 2)",
+        ]
+        late += ["x = o.Share(way:=1)", "Set o = Nothing: x = o.Age", "Set o = New Collection: Set p = o"]
+        steps = "\n".join(f"Err.Clear\n{line}\nDebug.Print Err.Number" for line in late)
+        out = self.run_vba(code.format(steps), modules=[PERSON])[0]
+        # a read-only property given a value, and one that takes no argument given one: what it gives is no object
+        # (451); no way to be used so (450)
+        numbers = "438 438 438 438 451 451 451 450 450 451 449 450 448 91 13"
+        self.assertEqual(out, ["caught11", *numbers.split()])
+
+    def test_a_class_with_its_own_object_and_a_type_inside_a_class(self):
+        tally = class_module(
+            "Tally",
+            "Private Type TState\nHits As Long\nLast As String\nEnd Type\nPrivate this As TState, before As TState\n"
+            "Public Sub Hit(ByVal who As String)\nbefore = this\nthis.Hits = this.Hits + 1\nthis.Last = who\nEnd Sub\n"
+            "Public Sub Undo()\nthis = before\nEnd Sub\n"
+            "Public Property Get Report() As String\nReport = this.Hits & this.Last\nEnd Property\n",
+            own_object=True,
+        )
+        body = (
+            'Dim t As New Tally\nTally.Hit "a"\nTally.Hit "b"\nt.Hit "c"\nDebug.Print Tally.Report, t.Report\n'
+            "Tally.Undo\nDebug.Print Tally.Report, Tally Is t"
+        )
+        self.assertEqual(self.with_classes(body, tally), ["2b 1c", "1a False"])
+
+    def test_what_a_class_has_that_is_not_modelled_stops_the_run(self):
+        use = "Dim t As New Thing\nt.Go"
+        for code, message in (
+            ("Implements Shape\nSub Go()\nEnd Sub", "Implements Shape"),
+            ("Event Done()\nSub Go()\nRaiseEvent Done\nEnd Sub", "Event Done"),
+            ('Sub Go()\nEnd Sub\nPrivate Sub Class_Terminate()\nRange("A1") = 1\nEnd Sub', "Class_Terminate"),
+            ('Sub Go()\nOn Error Resume Next\nx = Dir("a")\nEnd Sub', "Dir is not modelled"),
+            (
+                "Private WithEvents app As Application\nSub Go()\nSet app = Application\nEnd Sub\nSub app_NewWorkbook()\nEnd Sub",
+                "WithEvents",
+            ),
+        ):
+            self.refuses(VBANotImplemented, message, use, class_module("Thing", code + "\n"))
+        form = ("UserForm1", 'Attribute VB_Name = "UserForm1"\nAttribute VB_Base = "0{1234}{5678}"\n')
+        self.refuses(VBANotImplemented, "UserForm1", "On Error Resume Next\nUserForm1.Show", form)
+        # only what runs stops it: a class not used, and a method not called, do not
+        idle = class_module(
+            "Thing", 'Sub Go()\nEnd Sub\nSub Other()\nx = Dir("a")\nEnd Sub\nPrivate Sub Class_Terminate()\nEnd Sub\n'
+        )
+        self.assertEqual(self.with_classes(use + '\nDebug.Print "ran"', idle), ["ran"])
+
+    def test_what_vba_does_not_compile_is_not_run(self):
+        types = "Private Type Point\nX As Long\nEnd Type\nPrivate Type Size\nX As Long\nEnd Type\n"
+        types += "Private Sub Move(p As Point)\nEnd Sub\nPrivate Sub Meet(p As Person)\nEnd Sub\n"
+        types += "Property Get Limit() As Long\nLimit = 3\nEnd Property\nSub Shown(p As Point)\nEnd Sub\n"
+        for line, message in (
+            ("n = p.Missing", "Missing"),
+            ("p.Inner", "Inner"),
+            ('p.Upper = "x"', "no Property Let"),
+            ("p.Upper", "invalid use of property"),
+            ("n = p.Share", "not optional"),
+            ("n = p.Share(1, 2)", "wrong number"),
+            ("Meet v", "ByRef argument type mismatch"),
+            ("Limit = 5", "no Property Let"),
+            ("Set n = p", "object required"),
+            ("v = a", "Type"),
+            ("c.Add a", "Type"),
+            ("a = b", "Type"),
+            ("Move b", "Type"),
+            ("Set a = a2", "Type"),
+            ("If a = a2 Then n = 1", "Type"),
+            ("a.Y = 1", "Y is no field"),
+            ("Shown a", "a Private Type, in the Public procedure Shown"),
+            ("Set v = New Point", "Point"),
+        ):
+            body = f"Dim p As New Person, c As New Collection, v As Variant, n As Long, a As Point, a2 As Point, b As Size\n{line}"
+            self.refuses(VBACompileError, message, body, header=types)
+
+    def test_properties_of_standard_sheet_and_workbook_modules(self):
+        header = (
+            "Private mRate As Double, slots(1 To 3) As Variant, trace As String\n"
+            "Property Get Rate() As Double\nRate = mRate\nIf mRate > 5 Then Exit Property\nRate = Rate + 0.5\nEnd Property\n"
+            "Property Let Rate(ByVal v As Double)\nmRate = v\nEnd Property\n"
+            "Property Get Slot(ByVal i As Long)\nIf IsObject(slots(i)) Then Set Slot = slots(i) Else Slot = slots(i)\nEnd Property\n"
+            "Property Let Slot(ByVal i As Long, v)\ntrace = trace & i & v\nslots(i) = v\nEnd Property\n"
+            "Property Set Slot(ByVal i As Long, v)\nSet slots(i) = v\nEnd Property\n"
+            "Function Told(n)\ntrace = trace & n\nTold = n\nEnd Function\n"
+        )
+        area = "Private mArea As Long\nProperty Get Area() As Long\nArea = mArea + 1\nEnd Property\n"
+        area += 'Property Let Area(ByVal v As Long)\nmArea = v\nRange("B2").Value = v\nEnd Property\n'
+        modules = [
+            class_module("Sheet1", area, base="00020820-0000-0000-C000-000000000046", own_object=True),
+            class_module(
+                "ThisWorkbook", area.replace("Range(", "Sheet1.Range("), "00020819-0000-0000-C000-000000000046", True
+            ),
+        ]
+        body = (
+            "Rate = 2\nDebug.Print Rate, Module1.Rate * 2\nModule1.Rate = 8\nDebug.Print Rate\n"
+            'Slot(1) = "a"\nSet Slot(2) = Range("A1")\nSlot(2).Value = 7\nDebug.Print Slot(1), Range("A1").Value, trace\n'
+            'trace = ""\nSlot(Told(3)) = Told(2)\nDebug.Print trace\n'  # the value first, then what stands left of the =
+            'Sheet1.Area = 4\nThisWorkbook.Area = Sheet1.Area\nDebug.Print Sheet1.Area, ThisWorkbook.Area, Range("B2").Value'
+        )
+        out = self.with_classes(body, *modules, header=header)
+        self.assertEqual(out, ["2.5 5", "8", "a 7 1a", "2332", "5 6 5"])
+        # an object given without Set to a Property Let that takes a Variant is there as itself
+        body = 'Kind = Range("A1")\nDebug.Print trace'
+        kind = "Property Let Kind(ByVal v)\ntrace = TypeName(v) & IsObject(v)\nEnd Property\n"
+        self.assertEqual(self.with_classes(body, *modules, header=header + kind), ["RangeTrue"])
+
+    def test_a_sheets_own_procedures_answer_through_what_holds_the_sheet(self):
+        own = (
+            "Private mArea As Long\nProperty Get Area() As Long\nArea = mArea + 1\nEnd Property\n"
+            "Property Let Area(ByVal v As Long)\nmArea = v\nEnd Property\n"
+            "Function Grown(n)\nn = n + 1\nGrown = n * 2\nEnd Function\nSub Show(Optional n = 3)\nDebug.Print n & Me.Name\nEnd Sub\n"
+        )
+        sheet = class_module("Sheet1", own, base="00020820-0000-0000-C000-000000000046", own_object=True)
+        body = (
+            "Dim o As Object, n\nSet o = ActiveSheet\no.Area = 4\nn = 1\nDebug.Print Sheet1.Area, o.Area, Worksheets(1).Area, o.Grown(n), n\n"
+            "ActiveSheet.Show\no.Show 7\nWith ActiveSheet\n.Area = .Area + 5\nEnd With\nDebug.Print o.Area, o.Name"
+        )
+        self.assertEqual(self.with_classes(body, sheet), ["5 5 5 4 2", "3Sheet1", "7Sheet1", "11 Sheet1"])
+        body = (  # what a member of another kind gives for each
+            "Dim o As Object, x\nSet o = ActiveSheet\nOn Error Resume Next\nx = o.Area(1)\nDebug.Print Err.Number\nErr.Clear\n"
+            "o.Fixed = 5\nDebug.Print Err.Number\nErr.Clear\no.Grown = 5\nDebug.Print Err.Number"
+        )
+        fixed = class_module(
+            "Sheet1", own + "Property Get Fixed()\nEnd Property\n", "00020820-0000-0000-C000-000000000046", True
+        )
+        self.assertEqual(self.with_classes(body, fixed), ["451", "451", "450"])
+        for line in (
+            "Worksheets(2).Area = 5",
+            "Dim w As Worksheet\nSet w = ActiveSheet\nw.Area = 5",
+            "ActiveSheet.Area",
+        ):
+            with self.subTest(line), self.assertRaisesRegex(VBANotImplemented, "Area"):
+                self.run_vba(f"Sub Test()\n{line}\nEnd Sub\n", modules=[sheet], sheets=("Sheet1", "Sheet2"))
+
+    def test_an_object_given_to_a_property_without_set(self):
+        keeper = class_module(
+            "Keeper",
+            "Private held As Variant\nPublic List As Variant, Steps As String\n"
+            "Property Get Content()\nIf IsObject(held) Then Set Content = held Else Content = held\nEnd Property\n"
+            'Property Let Content(ByVal given)\nSteps = Steps & "L"\nheld = given\nEnd Property\n'
+            "Property Let Kind(ByVal given)\nheld = TypeName(given)\nEnd Property\n"
+            "Property Get Items()\nItems = Array(1, 2)\nEnd Property\n",
+        )
+        start = 'Dim k As New Keeper, o As Object, x\nSet o = k\nRange("A1").Value = 5\n'
+        body = (
+            f'{start}k.Content = Range("A1")\nDebug.Print TypeName(k.Content)\no.Content = Range("A1")\nDebug.Print k.Content\n'
+            'o.Kind = Range("A1")\nDebug.Print k.Content\nk.List = Array(7, 8)\nDebug.Print k.List(1), k.Items()(1)\n'
+            "On Error Resume Next\no.Content = k\nDebug.Print Err.Number, k.Steps\nErr.Clear\nx = o.List(1)\nDebug.Print Err.Number"
+        )
+        out = self.with_classes(body, keeper)
+        self.assertEqual(out, ["Double", "5", "Range", "8 2", "438 LLL", "451"])
+        self.assertEqual(self.with_classes(f'{start}k.Kind = Range("A1")\nDebug.Print k.Content', keeper), ["Range"])
+        for line, message in (
+            ("x = k.Items(1)", "takes no argument"),
+            ("k.List(1) = 3", "takes no argument"),
+        ):
+            self.refuses(VBANotImplemented, message, start + line, keeper)
+
+    def test_the_order_of_the_two_sides_of_an_assignment(self):
+        header = (
+            "Type Point\nX As Long\nEnd Type\nPublic Seen As String\n"
+            "Function Told(n)\nSeen = Seen & n\nTold = n\nEnd Function\n"
+            'Function Spot() As Point\nSeen = Seen & "s"\nEnd Function\n'
+            "Function Pick(n) As Grid\nSeen = Seen & n\nSet Pick = New Grid\nEnd Function\n"
+            "Function Late(n) As Object\nSet Late = Pick(n)\nEnd Function\n"
+        )
+        grid = class_module(
+            "Grid",
+            "Public Tag, Near As Grid\nProperty Let Cell(ByVal i, ByVal v)\nSeen = Seen & i & v\nEnd Property\n"
+            "Property Let Size(ByVal v)\nEnd Property\nProperty Set Kid(ByVal i, ByVal v As Grid)\nEnd Property\n",
+        )
+        start = "Dim g As New Grid, o As Object, a(1 To 3), p(1 To 3) As Point\nSet o = g\n"
+        body = f"{start}a(Told(1)) = Told(2)\no.Cell(Told(1)) = Told(2)\np(Told(1)).X = Told(2)\nDebug.Print Seen, a(1), p(1).X"
+        self.assertEqual(self.with_classes(body, grid, header=header), ["21121212 2 2"])
+        for line, order in (
+            ("g.Cell(Told(1)) = Told(2)", "1212"),  # the class is declared: as it stands
+            ("p(Told(1)) = Spot()", "s1"),
+            ("Late(3).Cell(Told(1)) = Told(2)", "12312"),  # found at run time: the object last
+            ("Late(3).Tag = Told(2)", "23"),
+            ("Pick(3).Tag = Told(2)", "23"),
+            ("Set Pick(3).Near = Pick(2)", "23"),
+            ("Set o.Kid(Told(3)) = Pick(2)", "32"),
+            ("Set g.Kid(Told(1)) = Pick(2)", "21"),
+        ):
+            with self.subTest(line):
+                out = self.with_classes(f"{start}{line}\nDebug.Print Seen", grid, header=header)
+                self.assertEqual(out, [order])
+        for line in ("Pick(3).Cell(Told(1)) = Told(2)", "Pick(3).Size = Told(2)", "Set Pick(3).Kid(1) = Pick(2)"):
+            self.refuses(VBANotImplemented, "both sides", start + line, grid, header=header)
+
+    def test_a_type_is_copied_when_it_is_assigned_and_itself_when_passed(self):
+        header = (
+            "Private Type Point\nX As Double\nY As Double\nEnd Type\n"
+            "Private Type Shape\nCode As String * 4\nCorners(1 To 2) As Point\nTags() As String\nParts As Collection\nEnd Type\n"
+            "Private Function MakePoint(ByVal x As Double) As Point\nMakePoint.X = x\nEnd Function\n"
+            "Private Sub Shift(p As Point)\np.X = p.X + 10\nEnd Sub\nPrivate Sub Twice(n As Double)\nn = n * 2\nEnd Sub\n"
+            "Private Sub Grow(list() As Point)\nReDim Preserve list(1 To UBound(list) + 1)\nlist(UBound(list)).X = 99\nEnd Sub\n"
+        )
+        body = (
+            "Dim a As Point, b As Point, s As Shape, t As Shape, list() As Point, i As Long\na.X = 1\nb = a\nb.X = 2\nShift a\nTwice a.X\n"
+            'b = MakePoint(6)\nDebug.Print a.X, b.X\ns.Corners(2) = a\nReDim s.Tags(1)\ns.Tags(1) = "one"\nSet s.Parts = New Collection\nt = s\n'
+            't.Corners(2).X = 5\nt.Tags(1) = "two"\nt.Parts.Add 1\nShift s.Corners(2)\n'
+            "Debug.Print s.Corners(2).X, t.Corners(2).X, a.X, s.Tags(1), t.Tags(1), s.Parts.Count\n"
+            's.Code = "ab"\nt.Code = "abcdef"\nDebug.Print "[" & s.Code & t.Code & "]", s.Code = "ab"\n'
+            "ReDim list(1 To 2)\nlist(1) = MakePoint(3)\nGrow list\nDebug.Print UBound(list), list(1).X, list(2).X, list(3).X\n"
+            "i = 1\nWith list(i)\ni = 3\n.Y = .X + 1\nEnd With\nDebug.Print list(1).Y, list(3).Y\nErase s.Tags\n"
+            'On Error Resume Next\nDebug.Print UBound(s.Tags)\nDebug.Print Err.Number\nErr.Clear\na.X = "x"\nDebug.Print Err.Number, a.X'
+        )
+        self.assertEqual(
+            self.with_classes(body, header=header),
+            ["22 6", "32 5 22 one two 1", "[ab  abcd] False", "3 3 0 99", "4 0", "9", "13 22"],
+        )
+        for line in ("ReDim Preserve list(1 To 3)", "Erase list"):  # the array the With block holds an element of
+            locked = f"Dim list() As Point\nReDim list(1 To 2)\nWith list(1)\n{line}\nEnd With"
+            self.refuses(VBANotImplemented, "a With block is using", locked, header=header)
+        for line in ("x = MakePoint(6).X", "With MakePoint(6)\nEnd With"):
+            self.refuses(VBANotImplemented, "straight from the procedure", line, header=header)
+
+    def test_a_string_of_fixed_length_is_always_that_long(self):
+        header = 'Sub Longer(t As String)\nt = t & "xyz"\nDebug.Print "[" & t & "]"\nEnd Sub\n'
+        body = (
+            'Dim s As String * 4\nDebug.Print Len(s), Asc(s)\ns = "ab"\nLonger s\nDebug.Print "[" & s & "]", s = "ab"\n'
+            's = "abcdef"\nDebug.Print s\ns = ""\nDebug.Print "[" & s & "]"'
+        )
+        self.assertEqual(self.with_classes(body, header=header), ["4 0", "[ab  xyz]", "[ab  ] False", "abcd", "[    ]"])
+
+    def test_variables_of_an_object_type_and_arrays_take_values_as_vba_gives_them(self):
+        code = (
+            "Function Two() As Long()\nDim a(1) As Long\na(1) = 7\nTwo = a\nEnd Function\nFunction Size()\nSize = 2\nEnd Function\n"
+            'Sub Test()\nDim r As Range, a(1), b()\nRange("A1").Value = 5\nSet r = Range("A2")\nr = 6\na(0) = Range("A1")\n'
+            'Range("A1").Value = 9\nReDim b(Size())\nDebug.Print Range("A2").Value, a(0), Two()(1), UBound(b)\nErase b\n'
+            "Total = Total + 1\nOn Error Resume Next\nDebug.Print Total\nDebug.Print UBound(b)\nDebug.Print Err.Number\nEnd Sub\n"
+        )
+        out = self.run_vba(code, modules=[("Module2", "Public Total As Long\n")])[0]
+        self.assertEqual(out, ["6 5 7 2", "1", "9"])
+
+
+GROUPS = [ControlFlow, ErrorHandling, Values, Procedures, ExcelModel, MovingFormulas, ClassesAndTypes]
 for _group in GROUPS:
     for _mode, _suffix in (("python", "GeneratedPython"), ("steps", "GeneratedSteps")):
         _name = f"{_group.__name__}_{_suffix}"

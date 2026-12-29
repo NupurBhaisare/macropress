@@ -11,7 +11,7 @@ from simpleparse.parser import Parser
 from vb2py import utils as vb_utils, vbparser
 
 from . import nodes as n
-from .errors import VBANotImplemented, VBAParseError
+from .errors import VBAParseError
 from .values import hex_value, parse_date_text
 
 _PARSER = None
@@ -172,14 +172,19 @@ _DECLARE = re.compile(
 )
 _ENUM = re.compile(r"^\s*(?:(Public|Private)\s+)?Enum\s+(\w+)\s*(?:'.*)?$", re.I)
 _ENUM_MEMBER = re.compile(r"^\s*\[?(\w+)\]?\s*(?:=\s*([^']+?))?\s*(?:'.*)?$")
-_TYPE = re.compile(r"^\s*(?:(?:Public|Private)\s+)?Type\s+(\w+)\s*(?:'.*)?$", re.I)
+_TYPE = re.compile(r"^\s*(?:(Public|Private)\s+)?Type\s+(\w+)\s*(?:'.*)?$", re.I)
+_TYPE_FIELD = re.compile(r"^\s*\[?([A-Za-z]\w*)\]?[$%&!#@]?(?=[\s(]|$)")
+_IMPLEMENTS = re.compile(r"^\s*Implements\s+([\w.]+)", re.I)
+_EVENT = re.compile(r"^\s*(?:Public\s+)?Event\s+(\w+)", re.I)
+_MEMBER_ID = re.compile(r"^\s*Attribute\s+(\w+)\.VB_(?:Var)?UserMemId\s*=\s*(-?\d+)", re.I | re.M)
 
 
 def module_declarations(module, lines):
     """Read what the grammar leaves out of a module's declarations, and return their lines without it:
     - Declare: the name of each procedure of another library (calling one is not modelled), its lines blanked
     - Enum: each member becomes a constant, on its own line
-    - Type: its name, so a variable of that type can be refused by name"""
+    - Type: its fields, each read as the declaration of a variable, its lines blanked
+    - Implements and Event: their names"""
     out = [text for _, text in lines]
     i = 0
     while i < len(out):
@@ -212,15 +217,48 @@ def module_declarations(module, lines):
             module.enums[enum.group(2).lower()] = members
             end = i
         elif user_type:
-            module.types[user_type.group(1).lower()] = user_type.group(1)
+            scope, name = (user_type.group(1) or "Public").capitalize(), user_type.group(2)
+            module.types[name.lower()] = user = n.TypeDef(name, scope, [], module)
+            out[i] = ""
+            i += 1
+            while i < len(out) and not re.match(r"^\s*End\s+Type\b", out[i], re.I):
+                if out[i].strip() and not out[i].lstrip().startswith(("'", "Rem ")):
+                    user.fields.append(_type_field(out[i], lines[i][0], name))
+                out[i] = ""
+                i += 1
+            if i < len(out):
+                out[i] = ""
+            end = i
+        elif implements := _IMPLEMENTS.match(text):
+            module.implements.append(implements.group(1))
+            out[i] = ""
+        elif event := _EVENT.match(text):
+            module.events.append(event.group(1))
+            out[i] = ""
         i = end + 1
     return out
+
+
+def _type_field(text, line, type_name):
+    """One field of a Type, as a variable's declaration. A field may have a name VBA keeps for itself (Type, Date), so
+    it is read under another."""
+    m = _TYPE_FIELD.match(text)
+    try:
+        decls = Builder(f"Dim MacroPressField{text[m.end(1) :].lstrip(']')}", line).parse_lines() if m else []
+    except VBAParseError:
+        decls = []
+    if len(decls) != 1 or not isinstance(decls[0], n.Dim) or len(decls[0].decls) != 1:
+        raise VBAParseError(f"line {line}: cannot read {text.strip()!r} in Type {type_name}")
+    decls[0].decls[0].name = m.group(1)
+    return decls[0].decls[0]
 
 
 def split_module(name, code, kind="standard"):
     """Cut a module into its declarations section and one text per procedure."""
     lines = code.replace("\r\n", "\n").replace("\r", "\n").split("\n")
     module = n.Module(name=name, kind=kind, source=code)
+    module.predeclared = re.search(r"^Attribute VB_PredeclaredId\s*=\s*True", code, re.M | re.I) is not None
+    module.member_ids = {name.lower(): int(number) for name, number in _MEMBER_ID.findall(code)}
     lines, module.conditional = conditional_compilation(lines, name)
     decl_lines = []
     i = 0
@@ -231,13 +269,14 @@ def split_module(name, code, kind="standard"):
             first_proc_seen = True
             start = i
             j = i
-            while j < len(lines) and not PROC_END.match(lines[j]):
+            one_line = PROC_END.match(split_statements(lines[i])[-1]) is not None  # Sub Go(): x = 1: End Sub
+            while not one_line and j < len(lines) and not PROC_END.match(lines[j]):
                 j += 1
             if j >= len(lines):
                 raise VBAParseError(f"{name}: procedure {m.group(4)} at line {i + 1} has no End statement")
             kind_word = m.group(3).split()
             proc_kind = " ".join(w.lower() for w in kind_word)
-            module.procedures[m.group(4).lower()] = n.ProcSource(
+            module.procedures[" ".join([m.group(4).lower(), *proc_kind.split()[1:]])] = n.ProcSource(
                 name=m.group(4),
                 kind=proc_kind,
                 scope=(m.group(1) or "Public").capitalize(),
@@ -252,9 +291,8 @@ def split_module(name, code, kind="standard"):
         i += 1
     if decl_lines:
         first = decl_lines[0][0]
-        text = "\n".join(module_declarations(module, decl_lines))
         try:
-            stmts = Builder(text, first).parse_lines()
+            stmts = Builder("\n".join(module_declarations(module, decl_lines)), first).parse_lines()
         except VBAParseError as err:  # told when one of the module's procedures is used: the others still run
             module.decl_error = f"{name}: {err}"
             stmts = []
@@ -274,14 +312,35 @@ def split_module(name, code, kind="standard"):
 
 
 def parse_procedure(src: n.ProcSource) -> n.Procedure:
-    if src.kind.startswith("property"):
-        raise VBANotImplemented(f"{src.name}: Property procedures are not modelled")
-    b = Builder(src.text, src.first_line)
+    text = src.text
+    if src.kind.startswith("property"):  # read as what it works like: a Function for Get, a Sub for Let and Set
+        word = "Function" if src.kind == "property get" else "Sub"
+        text = re.sub(r"(?i)\bProperty\s+(?:Get|Let|Set)\b", word, text, count=1)
+        text = re.sub(r"(?i)\bEnd\s+Property\b(?!.*\bEnd\s+Property\b)", f"End {word}", text, flags=re.S)
+    one_line = "\n" not in text
+    b = Builder("\n".join(split_statements(text)) if one_line else text, src.first_line, one_line)
     stmts = b.parse_lines()
     procs = [s for s in stmts if isinstance(s, n.Procedure)]
     if len(procs) != 1:
         raise VBAParseError(f"{src.name}: expected one procedure, parsed {len(procs)}")
+    procs[0].kind = src.kind
+    start = PROC_START.match(text)
+    procs[0].is_static = start is not None and start[2] is not None  # Static Sub Go(), with or without Private
     return procs[0]
+
+
+def split_statements(line):
+    """The statements of a line, cut at its colons: not those of a string, a date (#12:30:00 PM#) or a named argument
+    (Key:=1). It ends at a comment."""
+    out, start = [], 0
+    for m in re.finditer(r"\"(?:[^\"]|\"\")*\"|#[^#\"]*:[^#\"]*#|'.*|:(?!=)", line):
+        if m.group().startswith("'"):
+            line = line[: m.start()]
+            break
+        if m.group() == ":":
+            out.append(line[start : m.start()])
+            start = m.end()
+    return [*out, line[start:]]
 
 
 # ---------------------------------------------------------------------------
@@ -347,11 +406,15 @@ def mark_date_literals(line):
     return "".join(out)
 
 
+NEW_ENUM = "MacroPressNewEnum"  # what items.[_NewEnum] is read as: what For Each asks a collection for
+
+
 def mark_evaluate(line):
     """[A1+1] is Evaluate("A1+1"): the brackets, outside strings and comments, become a call of Evaluate with their
     text (brackets inside them, a table's [Column], kept)."""
     if "[" not in line or line.lstrip().lower().startswith("rem "):
         return line
+    line = re.sub(r"(?i)\.\s*\[_NewEnum\]", f".{NEW_ENUM}", line)
     out, i = [], 0
     while i < len(line):
         ch = line[i]
@@ -388,8 +451,9 @@ def mark_evaluate(line):
 
 
 class Builder:
-    def __init__(self, text, first_line=1):
+    def __init__(self, text, first_line=1, one_line=False):
         self.first_line = first_line
+        self.one_line = one_line  # its lines are the statements of one line
         prepared = []
         for line in text.split("\n"):
             stripped = line.strip()
@@ -418,6 +482,8 @@ class Builder:
         return out
 
     def line_of(self, offset):
+        if self.one_line:
+            return self.first_line
         return bisect.bisect_left(self.newlines, offset) + self.first_line
 
     def text(self, node):
@@ -530,6 +596,7 @@ class Builder:
             scope=(scope.text.capitalize() if scope is not None else "Public"),
             is_static=start.child("static") is not None,
             return_type=self.type_of(ret),
+            returns_array=ret is not None and ret.child("array_indicator") is not None,
             line=line,
         )
 
@@ -554,6 +621,9 @@ class Builder:
         if type_def is None:
             return "variant"
         t = type_def.child("type")
+        size = type_def.child("string_size_definition")
+        if size is not None:  # String * 5, or String * LENGTH
+            return f"string * {size.text.strip().lstrip('*').strip().lower()}"
         return t.text.strip().lower() if t is not None else "variant"
 
     def st_implicit_call_statement(self, node, line):
@@ -568,8 +638,10 @@ class Builder:
         if keyword == "goto" and len(args) == 1 and isinstance(args[0].expr, (n.Name, n.Literal)):
             label = args[0].expr.name if isinstance(args[0].expr, n.Name) else str(args[0].expr.value)
             return n.GoTo(label.lower(), line=line)
-        if keyword == "erase" and args and all(isinstance(a.expr, n.Name) for a in args):
-            return n.Erase([a.expr.name for a in args], line=line)
+        if keyword == "erase" and args and all(isinstance(a.expr, (n.Name, n.Member)) for a in args):
+            return n.Erase([a.expr.name if isinstance(a.expr, n.Name) else a.expr for a in args], line=line)
+        if keyword == "raiseevent":
+            return n.Unsupported("raise_event", self.text(node).strip(), line=line)
         if keyword == "stop" and not args:
             return n.Unsupported("stop_statement", "Stop", line=line)
         if keyword == "error" and len(args) == 1 and args[0].name is None:  # Error 13 raises that error
@@ -630,7 +702,7 @@ class Builder:
         for od in basic.children("object_definition"):
             last = od.find("dim_expression_object_last_part")
             ident = last.child("identifier") if last is not None else od.find("identifier")
-            size = od.find("size_definition")
+            size = od.child("size_definition") or (last.child("size_definition") if last is not None else None)
             unsized = od.find("unsized_definition")
             type_def = od.find("type_definition")
             bounds = None
@@ -655,9 +727,22 @@ class Builder:
                     if type_def is not None
                     else TYPE_CHARACTERS.get(marker, "variant"),
                     is_new=type_def is not None and type_def.child("new_keyword") is not None,
+                    with_events=od.child("with_events") is not None,
+                    holder=self.holder(od.child("dim_expression_object")),
                 )
             )
         return out
+
+    def holder(self, node):
+        """ReDim p.items(3): the expression before the last name, whose field is given its size; else None."""
+        expr = n.WithRef() if node.child("implicit_object") is not None else None
+        for part in node.children("dim_expression_object_part"):
+            name = strip_marker(part.child("identifier").text)
+            expr = n.Name(name) if expr is None else n.Member(expr, name)
+            size = part.child("size_definition")
+            if size is not None:
+                expr = n.Call(expr, [n.Arg(self.expression(s.child("expression"))) for s in size.children("size")])
+        return expr
 
     def st_const_statement(self, node, line):
         defs = []
@@ -837,8 +922,9 @@ class Builder:
             name = k.name
             if name in ("pre_named_argument", "passing_semantics", "addressof"):
                 continue
-            if name == "new_keyword":
-                raise VBAParseError(f"line {self.line_of(k.start)}: 'New' inside an expression is not supported")
+            if name == "new_keyword":  # Add New Person: the rest is the class's name
+                toks.append(("opnd", n.New(vbparser.makeUnicodeFromSafe(self.src[k.end : node.end]).strip())))
+                return
             if name == "pre_operator":
                 toks.append(("un", self.pre_op(k)))
             elif name == "sign":
@@ -855,7 +941,7 @@ class Builder:
     def pre_op(self, k):
         if k.child("pre_not") is not None or k.text.strip().lower() == "not":
             return "not"
-        raise VBAParseError(f"line {self.line_of(k.start)}: 'TypeOf' is not supported")
+        return "typeof"
 
     def flatten_par(self, node, toks):
         inner = node.child("expression")
@@ -912,6 +998,14 @@ class Builder:
         if pos >= len(toks):
             raise VBAParseError("incomplete expression")
         kind, val = toks[pos]
+        if kind == "un" and val == "typeof":  # TypeOf x Is Person: one test, not a comparison of two objects
+            operand, pos = self.pratt(toks, pos + 1, BIN_PREC["is"] + 1)
+            if toks[pos : pos + 1] != [("bin", "is")] or toks[pos + 1 : pos + 2] == []:
+                raise VBAParseError("TypeOf without Is")
+            named = toks[pos + 1][1]
+            if not isinstance(named, (n.Name, n.Member)):
+                raise VBAParseError("TypeOf ... Is without the name of a type")
+            return n.TypeOf(operand, named.name), pos + 2
         if kind == "un":
             operand, pos = self.pratt(toks, pos + 1, UN_PREC[val])
             if val == "+":

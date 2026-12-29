@@ -137,7 +137,14 @@ class Application(VBAObject):
 
     def get_cutcopymode(self):
         """xlCopy (1) after a copy, xlCut (2) after a cut, 0 when nothing waits to be pasted."""
-        return 0 if self.clipboard is None else 2 if self.clipboard.cut else 1
+        clip = self.copied()
+        return 0 if clip is None else 2 if clip.cut else 1
+
+    def copied(self):
+        """What waits to be pasted, or None."""
+        if self.clipboard is not None and self.clipboard.unsure:
+            raise VBANotImplemented("pasting, after cells were deleted while others were copied or cut (unverified)")
+        return self.clipboard
 
     def let_cutcopymode(self, value):
         v = default_value(value)

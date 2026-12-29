@@ -478,12 +478,16 @@ def evaluate(sheet, text):
     while node[0] == "paren":
         node = node[1]
     ev = book._evaluator(sheet, None, True)
-    if node[0] in ("ref", "name", "range"):
+    named = ev.named_formula(node) is not None
+    if node[0] in ("ref", "name", "range") and not named:
         try:
             return Range(*ev.rect_of(node))
         except fx._Err as e:
             return e.err
-    v = ev.run(tree)
+    try:
+        v = ev.keep(node) if named else ev.run(tree)
+    except fx._Err as e:
+        return e.err
     if isinstance(v, fx.Array):
         return Range(*v.rect) if v.rect is not None else vba_array(v)
     return EMPTY if v is None else v

@@ -25,6 +25,7 @@ from .excel import (
     parse_area,
     shift_formula,
 )
+from .excel.constants import MAX_COL
 from .excel.protection import BookProtection, SheetProtection
 from .numfmt import builtin_code, vba_code
 from .values import XLError, date_to_serial
@@ -73,9 +74,14 @@ class Package:
     def __init__(self, path):
         self.zip = open_package(path)
         self.names = set(self.zip.namelist())
+        self.changed = {}  # part -> its bytes now, of those that follow cells put in or taken out (shifted.py)
+        self.dropped = set()
+
+    def read(self, part):
+        return self.changed[part] if part in self.changed else self.zip.read(part)
 
     def xml(self, part):
-        return ET.fromstring(self.zip.read(part))
+        return ET.fromstring(self.read(part))
 
     def rels(self, part):
         rp = posixpath.join(posixpath.dirname(part), "_rels", posixpath.basename(part) + ".rels")
@@ -94,8 +100,8 @@ class Package:
         return out
 
 
-def read_workbook(path):
-    pkg = Package(path)
+def read_workbook(path, pkg=None):
+    pkg = pkg or Package(path)
     book = Book(os.path.basename(path))
     with open(path, "rb") as f:
         book.seed = hashlib.sha256(f.read()).digest()
@@ -223,8 +229,12 @@ def _read_sheet(pkg, part, sheet, sst, formats, book):
         first, last = int(col.get("min")), int(col.get("max"))
         if col.get("width"):
             sheet.col_widths.append((first, last, float(col.get("width"))))
+            sheet.own_widths.update(dict.fromkeys(range(first, last + 1), float(col.get("width"))))
         if col.get("hidden") in ("1", "true"):
             sheet.hidden_cols.update(range(first, last + 1))
+            if float(col.get("width", 0)):  # in use, as one a macro hides (see Sheet.hid_columns); where they run
+                # to the sheet's edge, the one before them is instead (recorded)
+                sheet.cols_kept.update(range(first, last + 1) if last < MAX_COL else {first - 1} - {0})
         numfmt, locked = style_of(col.get("style"))  # of the cells of the column with no record of their own
         if numfmt is not None:
             sheet.col_formats.update(dict.fromkeys(range(first, last + 1), numfmt))
@@ -240,7 +250,7 @@ def _read_sheet(pkg, part, sheet, sst, formats, book):
             sheet.row_formats[r] = numfmt
             if not locked:
                 sheet.row_unlocked.add(r)
-        cells = {}
+        cells, styled = {}, []
         for c in row.findall(NS + "c"):
             m = re.match(r"([A-Z]+)(\d+)$", c.get("r"))
             col = col_num(m.group(1))
@@ -248,6 +258,8 @@ def _read_sheet(pkg, part, sheet, sst, formats, book):
             v = c.find(NS + "v")
             f = c.find(NS + "f")
             numfmt, locked = style_of(c.get("s"))
+            if c.get("s", "0") != "0":
+                styled.append(col)
             value = None
             if t == "inlineStr":
                 is_ = c.find(NS + "is")
@@ -287,9 +299,11 @@ def _read_sheet(pkg, part, sheet, sst, formats, book):
                         sheet.array_cells[(r, col)] = area
                 if formula is not None and value is None:  # saved without its value: calculated when it is read
                     value, uncalculated = PENDING, True
-            if value is None and formula is None and (numfmt, locked) == sheet.inherited(r, col):
+            if value is None and formula is None and (numfmt, locked) == sheet.inherited(r, col)[:2]:
                 continue  # an empty cell formatted as its row or column is anyway: no record needed
             cells[col] = Cell(value, formula, numfmt, locked)
+        if styled:
+            sheet.styled[r] = tuple(styled)
         if cells:
             sheet.rows[r] = cells
     for (ar, ac), (r1, c1, r2, c2) in [*sheet.spills.items(), *sheet.array_cells.items()]:
@@ -359,7 +373,7 @@ def _table(root, sheet_name):
     if area is None:
         return None
     columns = [tc.get("name") for tc in root.iter(NS + "tableColumn")]
-    return Table(
+    table = Table(
         root.get("displayName") or root.get("name"),
         sheet_name,
         *area,
@@ -367,6 +381,9 @@ def _table(root, sheet_name):
         int(root.get("headerRowCount", 1)),
         int(root.get("totalsRowCount", 0)),
     )
+    table.filtered = root.find(f"{NS}autoFilter/{NS}filterColumn") is not None
+    table.calculated = next(root.iter(NS + "calculatedColumnFormula"), None) is not None
+    return table
 
 
 def find_entry_points(path):
@@ -381,7 +398,7 @@ def find_entry_points(path):
             if target not in pkg.names:
                 continue
             if rtype == "vmlDrawing":
-                text = pkg.zip.read(target).decode("utf-8", "replace")
+                text = pkg.read(target).decode("utf-8", "replace")
                 for shape in re.findall(r"<v:shape\b.*?</v:shape>", text, re.S):
                     macro = re.search(r"<x:FmlaMacro>(.*?)</x:FmlaMacro>", shape, re.S)
                     if macro:

@@ -2,6 +2,7 @@
 
 import re
 
+from .. import formula as fx
 from ..errors import VBANotImplemented, VBARuntimeError
 from ..numfmt import BUILTIN_FORMATS, after_entry
 from ..showing import shown, shown_of_text, shows_a_date
@@ -20,7 +21,7 @@ from .looks import SheetLooks, Tab
 from .protection import ALLOW, Password, ProtectionObject, SheetProtection, check_password
 from .range import Range, several
 from .sorting import SortObject
-from .storage import NORMAL, Cell
+from .storage import NORMAL, Cell, restyled
 
 _COL = re.compile(r"^\$?([A-Za-z]{1,3})$")
 # What Excel refuses in a sheet's name: one of :\/?*[], an apostrophe at either end, or "History".
@@ -51,6 +52,9 @@ def _room_for(text):
     return sum(_WIDTHS.get(ch, 2) for ch in text) + _SPARE
 
 
+FITTED = -1.0  # the width of a column AutoFit fitted: not known, and no other column's
+
+
 class Sheet(VBAObject):
     vba_type_name = "Worksheet"
 
@@ -62,19 +66,27 @@ class Sheet(VBAObject):
         self.rows = {}  # row -> {col: Cell}
         self.col_widths = []  # [(first column, last column, width)] of the columns given a width
         self.default_width = 9.14  # of the others: 8.43 characters and the cell's padding
+        self.own_widths = {}  # col -> its width where it has one of its own: the file's, or what a macro gave it since
         self.row_formats = {}  # row -> the number format of a row formatted as a whole (None: General)
         self.col_formats = {}  # col -> the number format of a column formatted as a whole, when not General
         self.row_unlocked = set()  # rows formatted as a whole whose cells are not locked
         self.col_unlocked = set()  # columns whose cells are not locked
+        self.row_given = {}  # row or column formatted as a whole -> what it was given that looks like nothing given
+        self.col_given = {}  # (see storage.NORMAL)
         self.hidden_rows = set()
         self.manual_hidden = set()  # hidden rows not explained by a filter
         self.hidden_cols = set()
+        self.cols_kept = set()  # columns in use for having been hidden: see hid_columns
+        self.widths_deleted = False  # whether columns were deleted of a sheet whose every column had a width given
+        self.cols_unsure = False  # whether columns were hidden in a way not worked out: see hid_columns
         self.merged = []  # [(r1, c1, r2, c2)]
         self.autofilter = None
         self.sel = [(1, 1, 1, 1)]  # the areas selected
         self.active_cell = (1, 1)
         self.peak = None  # [r1, c1, r2, c2] of what was in use and was cleared since the used range was settled
-        self.dimension = None  # (r2, c2) from the file
+        self.dimension = None  # (r2, c2) from the file, until cells are put in or taken out
+        self.styled = {}  # row -> the columns of its cells the file gives a look (a font, a fill...), in order
+        self.log = []  # what moved the sheet's cells (Shift, CutMoved): ranges held in variables follow it
         self.changed = False
         self.spills = {}  # (r, c) of a dynamic-array formula -> the rectangle it fills
         self.spill_owner = {}  # (r, c) of a spilled value -> (r, c) of its formula
@@ -89,7 +101,7 @@ class Sheet(VBAObject):
     # --- storage ---
     def fresh(self):
         """Calculate stale formulas before the sheet's values are read."""
-        if self.book.dirty:
+        if self.book.dirty or self.book._gone is not None:
             self.book.refresh(self)
         return self
 
@@ -169,10 +181,11 @@ class Sheet(VBAObject):
 
     # --- formats: a cell's number format, and whether it is locked
     def inherited(self, r, c):
-        """The style (number format, locked) of a cell the sheet holds no record of: its row's, or else its column's."""
+        """The style (number format, locked, given) of a cell the sheet holds no record of: its row's, or else its
+        column's."""
         if r in self.row_formats:
-            return self.row_formats[r], r not in self.row_unlocked
-        return self.col_formats.get(c), c not in self.col_unlocked
+            return self.row_formats[r], r not in self.row_unlocked, self.row_given.get(r, 0)
+        return self.col_formats.get(c), c not in self.col_unlocked, self.col_given.get(c, 0)
 
     def inherited_format(self, r, c):
         """The number format of a cell the sheet holds no record of: its row's, or else its column's."""
@@ -191,36 +204,80 @@ class Sheet(VBAObject):
 
     def col_style(self, c):
         """The style of a column: General and locked unless it is formatted whole."""
-        return self.col_formats.get(c), c not in self.col_unlocked
+        return self.col_formats.get(c), c not in self.col_unlocked, self.col_given.get(c, 0)
 
     def row_style(self, r):
         """The style of a row formatted whole, or None for one that is not."""
-        return (self.row_formats[r], r not in self.row_unlocked) if r in self.row_formats else None
+        return self.inherited(r, 1) if r in self.row_formats else None
 
-    def _setcol_style(self, c, style):
-        numfmt, locked = style
-        if style == NORMAL and (c in self.col_formats or c in self.col_unlocked):
-            self.left(c=c)
-        if numfmt is None:
-            self.col_formats.pop(c, None)
-        else:
-            self.col_formats[c] = numfmt
-        (self.col_unlocked.discard if locked else self.col_unlocked.add)(c)
+    def styled_cols(self):
+        """The columns formatted whole."""
+        return {*self.col_formats, *self.col_unlocked, *self.col_given}
+
+    def _set_col_styles(self, styles):
+        """Give columns their styles, {column: style}. Those in use for the style they had, and no longer, have left."""
+        before = self._cols_apart()
+        for c, (numfmt, locked, given) in styles.items():
+            for held, value in ((self.col_formats, numfmt), (self.col_given, given or None)):
+                if value is None:
+                    held.pop(c, None)
+                else:
+                    held[c] = value
+            (self.col_unlocked.discard if locked else self.col_unlocked.add)(c)
+        gone = before - self._cols_apart()
+        if gone:
+            self.left(c=min(gone))
+            self.left(c=max(gone))
 
     def _set_row_style(self, r, style):
-        self.row_formats[r] = style[0]
-        (self.row_unlocked.discard if style[1] else self.row_unlocked.add)(r)
+        numfmt, locked, given = style
+        self.row_formats[r] = numfmt
+        (self.row_unlocked.discard if locked else self.row_unlocked.add)(r)
+        if given:
+            self.row_given[r] = given
+        else:
+            self.row_given.pop(r, None)
 
-    def _store(self, r, c, value, formula, numfmt, locked=True):
+    def _forget_row_style(self, r):
+        """The row is formatted whole no longer."""
+        if r in self.row_formats:
+            del self.row_formats[r]
+            self.row_unlocked.discard(r)
+            self.row_given.pop(r, None)
+            self.left(r=r)
+
+    def _cols_apart(self):
+        """The columns in use for how they are formatted: those whose style is not that of the sheet's last column.
+        So formatting the whole sheet puts none in use, and formatting H:XFD puts A:G in use (recorded)."""
+        numfmt, locked, given = self.col_style(MAX_COL)
+        if (numfmt, locked, given) == NORMAL:
+            return self.styled_cols()
+        every = set(range(1, MAX_COL + 1))
+        apart = every - {c for c, code in self.col_formats.items() if code == numfmt} if numfmt else {*self.col_formats}
+        apart |= self.col_unlocked if locked else every - self.col_unlocked
+        return apart | (every - {c for c, g in self.col_given.items() if g == given} if given else {*self.col_given})
+
+    def _rows_apart(self):
+        """The rows in use for how they are formatted whole, their lowest and highest: those with another style than
+        the sheet's last column; where the last row is formatted whole, those with another style than its (recorded)."""
+        last = self.row_style(MAX_ROW)
+        if last is None:
+            plain = self.col_style(MAX_COL)
+            apart = [r for r in self.row_formats if self.row_style(r) != plain]
+            return [min(apart), max(apart)] if apart else []
+        low = next((r for r in range(1, MAX_ROW) if self.row_style(r) != last), None)
+        return [low, next(r for r in range(MAX_ROW, 0, -1) if self.row_style(r) != last)] if low else []
+
+    def _store(self, r, c, value, formula, numfmt, locked=True, given=0):
         """Keep the cell, or no record of it when it is empty and formatted as its row or column is anyway."""
-        if value is None and formula is None and (numfmt, locked) == self.inherited(r, c):
+        if value is None and formula is None and (numfmt, locked, given) == self.inherited(r, c):
             row = self.rows.get(r)
             if row is not None and row.pop(c, None) is not None:
                 self.left(r, c)
                 if not row:
                     del self.rows[r]
         else:
-            self.rows.setdefault(r, {})[c] = Cell(value, formula, numfmt, locked)
+            self.rows.setdefault(r, {})[c] = Cell(value, formula, numfmt, locked, given)
 
     def put(self, r, c, value, formula=None, numfmt=None, dynamic=False):
         """Write a cell. numfmt is the format the value brings (a Date's, the 0% of "5%"): a General cell takes it,
@@ -228,8 +285,9 @@ class Sheet(VBAObject):
         keeps its format, even emptied (a cell with no value or formula stays for its format)."""
         self.changed = True
         self.book.forget_formulas(self, r, c, r, c)
-        have, locked = self.style_at(r, c)
-        self._store(r, c, value, formula, after_entry(have, numfmt), locked)
+        have = self.style_at(r, c)
+        code = after_entry(have[0], numfmt)
+        self._store(r, c, value, formula, *(have if code == have[0] else restyled(have, {"numfmt": code})))
         if formula is not None:
             self.book.register_formula(self, r, c, formula, dynamic)
         self.book.cells_changed(self, r, c, r, c)
@@ -239,28 +297,48 @@ class Sheet(VBAObject):
         leaves the cells General and locked."""
         self.changed = True
         self.book.forget_formulas(self, r1, c1, r2, c2)
-        for r in [r for r in self.rows if r1 <= r <= r2]:
-            for c in [c for c in self.rows[r] if c1 <= c <= c2]:
-                cell = self.rows[r][c]
-                self._store(r, c, None, None, *(NORMAL if formats else cell.style))
-        if formats:
+        held = [(r, c, cell.style) for r, row in self.rows.items() if r1 <= r <= r2
+                for c, cell in row.items() if c1 <= c <= c2]  # fmt: skip
+        if formats:  # those of whole rows and columns first: a cell that looks as they do then needs no record
             self._reset_formats(r1, c1, r2, c2)
+            apart = [m for m in self.merged if r1 <= m[0] and m[2] <= r2 and c1 <= m[1] and m[3] <= c2]
+            self.merged = [m for m in self.merged if m not in apart]  # merged cells come apart (recorded)
+            for m in apart:
+                self.left(m[0], m[1])
+                self.left(m[2], m[3])
+        for r, c, style in held:
+            self._store(r, c, None, None, *(NORMAL if formats else style))
         self.book.cells_changed(self, r1, c1, r2, c2)
+
+    def vacate(self, r1, c1, r2, c2):
+        """The cells were cut: they are empty, and formatted as their row or column is (recorded)."""
+        self.clear_rect(r1, c1, r2, c2, formats=True)
+        for r in range(r1, r2 + 1) if r2 - r1 < len(self.rows) else [r for r in self.rows if r1 <= r <= r2]:
+            for c in [c for c in self.rows.get(r, {}) if c1 <= c <= c2]:
+                self._store(r, c, None, None, *self.inherited(r, c))
 
     def _reset_formats(self, r1, c1, r2, c2):
         """Make the rectangle's cells General and locked where a format of their row or column would say otherwise."""
         if self.looks.touches(r1, c1, r2, c2):  # a look passed over is cleared: what the used range is, unknown
             self.looks.unsure = True
-        if c1 == 1 and c2 == MAX_COL:
+        rows_whole, cols_whole = c1 == 1 and c2 == MAX_COL, r1 == 1 and r2 == MAX_ROW
+        if cols_whole:
+            self._set_col_styles({c: NORMAL for c in self.styled_cols() if c1 <= c <= c2})
+        if rows_whole:
             for r in [r for r in self.row_formats if r1 <= r <= r2]:
-                del self.row_formats[r]
-                self.left(r=r)
-                self.row_unlocked.discard(r)
-        if r1 == 1 and r2 == MAX_ROW:
-            for c in {c for c in (*self.col_formats, *self.col_unlocked) if c1 <= c <= c2}:
-                self._setcol_style(c, NORMAL)
+                self._forget_row_style(r)
+            if self.col_style(MAX_COL) != NORMAL:  # on a sheet formatted whole the rows stay in use, as General ones
+                self._count(r2 - r1 + 1)
+                for r in range(r1, r2 + 1):
+                    self._set_row_style(r, NORMAL)
+        for r in [r for r in self.styled if r1 <= r <= r2] if r2 - r1 >= len(self.styled) else range(r1, r2 + 1):
+            left = tuple(c for c in self.styled.get(r, ()) if not c1 <= c <= c2)
+            if left:
+                self.styled[r] = left
+            else:
+                self.styled.pop(r, None)
         rows = [r for r in self.row_formats if r1 <= r <= r2 and self.inherited(r, 1) != NORMAL]
-        cols = {c for c in (*self.col_formats, *self.col_unlocked) if c1 <= c <= c2}
+        cols = {c for c in self.styled_cols() if c1 <= c <= c2}
         if len(rows) * (c2 - c1 + 1) + len(cols) * (r2 - r1 + 1) > 1_000_000:
             raise VBANotImplemented("Clear on part of a great many formatted rows or columns")
         for r in rows:
@@ -281,8 +359,10 @@ class Sheet(VBAObject):
         rows_whole, cols_whole = c1 == 1 and c2 == MAX_COL, r1 == 1 and r2 == MAX_ROW
         if rows_whole and cols_whole:
             self._restyle_sheet(change)
-        elif r2 == MAX_ROW and c2 == MAX_COL:
+        elif r2 == MAX_ROW and c2 == MAX_COL and not cols_whole:
             raise VBANotImplemented("formatting a range that runs to both the last row and the last column")
+        elif cols_whole:
+            self._restyle_cols(c1, c2, r1, change)
         elif c2 == MAX_COL:
             self._restyle_rows(r1, r2, c1, change)
         elif r2 == MAX_ROW:
@@ -294,17 +374,30 @@ class Sheet(VBAObject):
                 for c in range(c1, c2 + 1):
                     self._restyle_cell(r, c, change)
 
-    @staticmethod
-    def _changed(style, change):
-        return change.get("numfmt", style[0]), change.get("locked", style[1])
-
     def _restyle_cell(self, r, c, change):
         cell = self.rows.get(r, {}).get(c)
-        numfmt, locked = self._changed(self.style_at(r, c), change)
+        style = restyled(self.style_at(r, c), change)
         if cell is not None and (cell.value is not None or cell.formula is not None):
-            cell.numfmt, cell.locked = numfmt, locked
+            cell.numfmt, cell.locked, cell.given = style
         else:  # an empty cell formatted as its row or column is anyway needs no record
-            self._store(r, c, None, None, numfmt, locked)
+            self._store(r, c, None, None, *style)
+
+    def _restyle_held(self, change, r1=1, c1=1, r2=MAX_ROW, c2=MAX_COL):
+        """Give the change to the rectangle's cells with a record, where it is rows or columns formatted whole."""
+        for r in [r for r in self.rows if r1 <= r <= r2] if r2 > r1 else [r1] if r1 in self.rows else []:
+            for c, cell in self.rows[r].items():
+                if c1 <= c <= c2:
+                    cell.numfmt, cell.locked, cell.given = restyled(cell.style, change)
+
+    def _drop_alike(self, r1=1, c1=1, r2=MAX_ROW, c2=MAX_COL):
+        """Once rows or columns are formatted whole, an empty cell with their very style has no record any more, and is
+        not in use (recorded)."""
+        for r in [r for r in self.rows if r1 <= r <= r2] if r2 > r1 else [r1] if r1 in self.rows else []:
+            for c in [
+                c for c, cell in self.rows[r].items()
+                if cell.value is None and cell.formula is None and c1 <= c <= c2 and cell.style == self.inherited(r, c)
+            ]:  # fmt: skip
+                self._store(r, c, None, None, *self.inherited(r, c))
 
     _MAX_RECORDS = 1_000_000
 
@@ -321,49 +414,40 @@ class Sheet(VBAObject):
                 self.rows.setdefault(r, {})[c] = Cell(None, None, *style)
 
     def _restyle_sheet(self, change):
-        styled = {*self.col_formats, *self.col_unlocked}
-        if styled:
-            self.left(c=min(styled))
-            self.left(c=max(styled))
-        for row in self.rows.values():
-            for cell in row.values():
-                cell.numfmt, cell.locked = self._changed(cell.style, change)
+        self._restyle_held(change)
         for r in self.row_formats:
-            self._set_row_style(r, self._changed(self.inherited(r, 1), change))
-        if "numfmt" in change:
-            self.col_formats = (
-                {} if change["numfmt"] is None else dict.fromkeys(range(1, MAX_COL + 1), change["numfmt"])
-            )
-        if "locked" in change:
-            self.col_unlocked = set() if change["locked"] else set(range(1, MAX_COL + 1))
+            self._set_row_style(r, restyled(self.inherited(r, 1), change))
+        self._set_col_styles({c: restyled(self.col_style(c), change) for c in range(1, MAX_COL + 1)})
+        self._drop_alike()
 
     def _restyle_rows(self, r1, r2, c1, change):
-        styled = {c: self.col_style(c) for c in {*self.col_formats, *self.col_unlocked}}
-        plain_after = self._changed(NORMAL, change)
-        # In a row not formatted whole before, a cell of a formatted column keeps its column's style, the change made,
-        # and a cell before the range keeps its column's style, each where the row's new style would say otherwise.
-        plain_made = [(c, self._changed(st, change)) for c, st in styled.items() if c >= c1]
-        plain_made += [(c, styled.get(c, NORMAL)) for c in range(1, c1)]
+        # A row not formatted whole before has the style of the sheet's last column (none, as a rule), the change made;
+        # a cell of a column with another keeps its column's, the change made, and a cell before the range keeps its
+        # column's as it was, each where the row's new style would say otherwise.
+        plain = self.col_style(MAX_COL)
+        plain_after = restyled(plain, change)
+        apart = {c: self.col_style(c) for c in self._cols_apart()}
+        plain_made = [(c, restyled(st, change)) for c, st in apart.items() if c >= c1]
+        plain_made += [(c, apart.get(c, plain)) for c in range(1, c1)]
         plain_made = [(c, st) for c, st in plain_made if st != plain_after]
         made = []
         for r in range(r1, r2 + 1):
             if r in self.row_formats:
                 before = self.inherited(r, 1)
-                after = self._changed(before, change)
+                after = restyled(before, change)
                 made += [(r, c, before) for c in range(1, c1)] if after != before else []
             else:
                 after = plain_after
                 made += [(r, c, st) for c, st in plain_made]
             self._count(len(made))
-            for c, cell in (self.rows.get(r) or {}).items():
-                if c >= c1:
-                    cell.numfmt, cell.locked = self._changed(cell.style, change)
+            self._restyle_held(change, r, c1, r)
             self._set_row_style(r, after)
         self._keep(made)
+        self._drop_alike(r1, c1, r2)
 
     def _restyle_cols(self, c1, c2, r1, change):
         cols = {c: self.col_style(c) for c in range(c1, c2 + 1)}
-        moved = [c for c, st in cols.items() if self._changed(st, change) != st]
+        moved = [c for c, st in cols.items() if restyled(st, change) != st]
         # the cells before the range, in rows not formatted whole, keep their columns' styles as they were
         plain = [r for r in range(1, r1) if r not in self.row_formats] if moved else []
         self._count(len(plain) * len(moved))
@@ -371,23 +455,19 @@ class Sheet(VBAObject):
         # a row formatted whole hides the columns' style: its cells in the range keep the row's, the change made
         for r in [r for r in self.row_formats if r >= r1]:
             before = self.inherited(r, 1)
-            after = self._changed(before, change)
+            after = restyled(before, change)
             if after != before:
                 made += [(r, c, after) for c in cols]
             self._count(len(made))
-        for r, row in self.rows.items():
-            if r >= r1:
-                for c, cell in row.items():
-                    if c1 <= c <= c2:
-                        cell.numfmt, cell.locked = self._changed(cell.style, change)
-        for c, st in cols.items():
-            self._setcol_style(c, self._changed(st, change))
+        self._restyle_held(change, r1, c1, MAX_ROW, c2)
+        self._set_col_styles({c: restyled(st, change) for c, st in cols.items()})
         self._keep(made)
+        self._drop_alike(r1, c1, MAX_ROW, c2)
 
     def styles_in(self, r1, c1, r2, c2, part):
         """The distinct number formats (part 0) or locks (part 1) of the rectangle's cells, stopping at two."""
         found = set()
-        col_styles = {c: self.col_style(c)[part] for c in {*self.col_formats, *self.col_unlocked} if c1 <= c <= c2}
+        col_styles = {c: self.col_style(c)[part] for c in self.styled_cols() if c1 <= c <= c2}
         plain_cols = (c2 - c1 + 1) - len(col_styles)
         rows = sorted({r for r in (*self.rows, *self.row_formats) if r1 <= r <= r2})
         for r in rows:
@@ -424,17 +504,56 @@ class Sheet(VBAObject):
             # change the bounds. Calculating the others here would calculate, in the middle of a formula reading a
             # range (SUM(D5:D9)), the formulas that read that formula: a circular reference that is not one.
             self.book.refresh(self, spills_only=True)
-        # The cells the sheet holds, and the rows and columns formatted whole: a formatted column counts as used
-        # (on its first row, if nothing else says which), as a formatted row does.
-        rows = [r for r, row in self.rows.items() if row] + list(self.row_formats) + list(more_rows)
-        cols = [c for row in self.rows.values() for c in row] + list({*self.col_formats, *self.col_unlocked})
+        # The cells the sheet holds, the merged ones, and the rows and columns formatted whole: a formatted column
+        # counts as used (on its first row, if nothing else says which), as a formatted row does.
+        rows = [r for r, row in self.rows.items() if row] + self._rows_apart() + list(more_rows)
+        cols = [c for row in self.rows.values() for c in row] + list(self._cols_apart())
         cols += more_cols
+        for m in self.merged:
+            rows += [m[0], m[2]]
+            cols += [m[1], m[3]]
+        if self.log and self.styled:  # till then self.dimension says it
+            rows += [min(self.styled), max(self.styled)]
+            cols += [c for held in set(self.styled.values()) for c in (held[0], held[-1])]
         if not rows and not cols:
             return None
         r1, c1, r2, c2 = min(rows, default=1), min(cols, default=1), max(rows, default=1), max(cols, default=1)
         if self.dimension:
             r2, c2 = max(r2, self.dimension[0]), max(c2, self.dimension[1])
         return (r1, c1, r2, c2)
+
+    def region(self, r, c):
+        """The current region of a cell: the block of filled cells around it, out to blank rows and columns."""
+        self.fresh()
+        r1, c1, r2, c2 = r, c, r, c
+
+        def any_value(rr1, cc1, rr2, cc2):
+            for r in range(max(rr1, 1), min(rr2, MAX_ROW) + 1):
+                for c in self.rows.get(r) or ():
+                    if max(cc1, 1) <= c <= min(cc2, MAX_COL) and not self.is_empty(r, c):
+                        return True
+            return False
+
+        # Each side grows as far as it can before the next is tried, so a long table costs one pass down its rows, not
+        # one pass per row; the region it ends at is the same.
+        changed = True
+        while changed:
+            changed = False
+            while r1 > 1 and any_value(r1 - 1, c1 - 1, r1 - 1, c2 + 1):
+                r1, changed = r1 - 1, True
+            while r2 < MAX_ROW and any_value(r2 + 1, c1 - 1, r2 + 1, c2 + 1):
+                r2, changed = r2 + 1, True
+            while c1 > 1 and any_value(r1 - 1, c1 - 1, r2 + 1, c1 - 1):
+                c1, changed = c1 - 1, True
+            while c2 < MAX_COL and any_value(r1 - 1, c2 + 1, r2 + 1, c2 + 1):
+                c2, changed = c2 + 1, True
+        return r1, c1, r2, c2
+
+    def filter_end(self):
+        """The last row the sheet's filter covers: its own, or further down, to where the current region of the cell
+        in that row and its first column ends (recorded, 500 of 500)."""
+        af = self.autofilter
+        return max(af.r2, self.region(af.r2, af.c1)[2])
 
     def in_filter_mode(self):
         return self.autofilter is not None and bool(self.autofilter.criteria)
@@ -464,7 +583,33 @@ class Sheet(VBAObject):
         """Hide whole columns, or show them again, as a width of 0 or another does, or AutoFit (recorded)."""
         cols = range(c1, c2 + 1)
         (self.hidden_cols.difference_update if shown else self.hidden_cols.update)(cols)
+        if not shown:
+            self.hid_columns(c1, c2)
         self.changed = True
+
+    def hid_columns(self, c1, c2):
+        """Columns were hidden, with Hidden or a width of 0: those as wide as the sheet's last column are not in use for
+        that, and those of another width are from then on, shown again or not, and wherever cells move (recorded). So
+        is one hidden in the file, with a width there (see xlsx)."""
+        last = self.own_widths.get(MAX_COL, self.default_width)
+        own = {c for c in range(c1, c2 + 1) if abs(self.own_widths.get(c, self.default_width) - last) > 0.02}
+        self.cols_kept |= own
+        if c2 == MAX_COL and MAX_COL in self.own_widths and (self.widths_deleted or c1 - 1 in self.hidden_cols):
+            self.cols_unsure = True  # Excel then counts a column more, by no rule found
+
+    def set_widths(self, widths):
+        """Give columns a width of their own, or with None the sheet's, as the ones that come with a column copied."""
+        for c, width in widths.items():
+            if width is None or abs(width - self.default_width) <= 0.02:
+                self.own_widths.pop(c, None)
+            else:
+                self.own_widths[c] = width
+
+    def fit_widths(self, c1, c2):
+        """AutoFit: a column with something in it gets a width of its own, not known here; an empty one keeps what it
+        has (recorded)."""
+        held = {c for row in self.rows.values() for c, cell in row.items() if c1 <= c <= c2 and cell.value is not None}
+        self.own_widths.update(dict.fromkeys(held, FITTED))
 
     # --- protection ---
     def protects(self):
@@ -658,6 +803,12 @@ class Sheet(VBAObject):
                 self.book.find_sheet(tbl.sheet), tbl.r1 + tbl.header_rows, tbl.c1, tbl.r2 - tbl.totals_rows, tbl.c2
             )
         ref = self.book.resolve_name(t, sheet)
+        ev = self.book._evaluator(sheet)
+        if ref is not None and ev.named_formula(("name", t)) is not None:  # OFFSET(...): the cells it comes to
+            try:
+                return Range(*ev.rect_of(("name", t)))
+            except fx._Err as err:
+                raise VBARuntimeError(1004, f"Method 'Range' of object '_Global' failed ({text!r})") from err
         if ref is not None:
             if ref.startswith("="):
                 ref = ref[1:]
@@ -748,7 +899,7 @@ class Sheet(VBAObject):
         if link is not None and bool(default_value(link)):
             raise VBANotImplemented("Worksheet.Paste Link:=True")
         app = self.book.app
-        clip = app.clipboard
+        clip = app.copied()
         if clip is None:
             raise VBARuntimeError(1004, "Paste method of Worksheet class failed")
         if destination is None:
@@ -760,29 +911,33 @@ class Sheet(VBAObject):
         elif not isinstance(destination, Range):
             raise VBARuntimeError(424, "Object required")
         if clip.cut:
-            Range(clip.sheet, clip.rows[0], clip.c1, clip.rows[-1], clip.c2)._move(
-                destination.sheet, destination.r1, destination.c1
-            )
+            to, r, c = destination.sheet, destination.r1, destination.c1  # its cells are gone once others land on them
+            Range(clip.sheet, clip.rows[0], clip.c1, clip.rows[-1], clip.c2)._move(to, r, c)
             app.clipboard = None
-            if destination.sheet is self.book.active:
-                h, w = clip.rows[-1] - clip.rows[0], clip.c2 - clip.c1
-                destination.sheet.sel = [(destination.r1, destination.c1, destination.r1 + h, destination.c1 + w)]
-                destination.sheet.active_cell = (destination.r1, destination.c1)
+            if to is self.book.active:
+                to.sel = [(r, c, r + clip.rows[-1] - clip.rows[0], c + clip.c2 - clip.c1)]
+                to.active_cell = (r, c)
             return True
         destination._paste(clip, "all", True)
         return True
 
     def used_area(self):
         """The cells in use, as Excel counts them: also those, and the rows, formatted by statements passed over
-        (--skip-appearance), the rows given a height, and the rows hidden (recorded; not the columns hidden). None for
-        a sheet with nothing in use."""
+        (--skip-appearance), the rows given a height, the rows hidden, and the columns hid_columns says (recorded).
+        None for a sheet with nothing in use."""
         if self.looks.unsure:
             raise VBANotImplemented(
                 f"the used range of {self.name}, once formatting passed over (--skip-appearance) was cleared or moved"
             )
+        if self.cols_unsure:
+            raise VBANotImplemented(
+                f"the used range of {self.name}, once every column was given a width and those to the last were hidden"
+            )
         rows, cols = self.looks.used()
         if self.hidden_rows:
             rows += [min(self.hidden_rows), max(self.hidden_rows)]
+        if self.cols_kept:
+            cols += [min(self.cols_kept), max(self.cols_kept)]
         return self.used_bounds(rows, cols)
 
     def get_usedrange(self):
@@ -826,16 +981,19 @@ class Sheet(VBAObject):
     def last_cell(self):
         """SpecialCells(xlCellTypeLastCell): the last row and the last column in use, each on its own (data in E5 and G2
         make it G5). They stay where they were when what was there is cleared, until the used range is settled by
-        reading UsedRange; on a hidden row, it is the row above (recorded, from row 12 to 11)."""
+        reading UsedRange. Hidden rows and columns are passed over: it is on the row above them, in the column before
+        them, or past them where they start the sheet (recorded)."""
         b = self.stale_area()
         r, c = (b[2], b[3]) if b is not None else (1, 1)
-        if c in self.hidden_cols:
-            raise VBANotImplemented("the last cell, where its column is hidden (unverified)")
-        if r in self.hidden_rows:
-            if r == 1 or r - 1 in self.hidden_rows:
-                raise VBANotImplemented("the last cell, where its row and the row above are hidden (unverified)")
-            r -= 1
-        return r, c
+        return self._shown_near(r, self.hidden_rows, MAX_ROW), self._shown_near(c, self.hidden_cols, MAX_COL)
+
+    def _shown_near(self, k, hidden, last):
+        """The last line shown up to k, or the first one past it."""
+        found = next((i for i in range(k, 0, -1) if i not in hidden), None)
+        found = found or next((i for i in range(k + 1, last + 1) if i not in hidden), None)
+        if found is None:
+            raise VBANotImplemented("the last cell of a sheet with every row or column hidden (unverified)")
+        return found
 
     def get_tab(self):
         return Tab(self)
@@ -897,7 +1055,8 @@ class AutoFilter(VBAObject):
         self.sheet = sheet
 
     def get_range(self):
-        return Range(self.sheet, *self.sheet.autofilter.rect)
+        af = self.sheet.autofilter
+        return Range(self.sheet, af.r1, af.c1, self.sheet.filter_end(), af.c2)
 
     def get_filtermode(self):
         return self.sheet.in_filter_mode()

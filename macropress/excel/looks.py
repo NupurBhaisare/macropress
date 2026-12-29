@@ -368,3 +368,28 @@ class SheetLooks:
 
     def text_known(self, r, c):
         return not any(a[0] <= r <= a[2] and a[1] <= c <= a[3] for a in self.restyled)
+
+    def follow(self, shift):
+        """Rows, columns or cells were put into the sheet or taken out (see shifting.Shift): what is kept here follows
+        them. After a change to part of a rectangle the text is unknown both where it was and where it went."""
+
+        def moved(rect):
+            return None if rect is None else shift.moved(rect)
+
+        self.cells = moved(self.cells)
+        rows = moved(self.rows and (self.rows[0], 1, self.rows[1], MAX_COL))
+        cols = moved(self.cols and (1, self.cols[0], MAX_ROW, self.cols[1]))
+        self.rows, self.cols = rows and (rows[0], rows[2]), cols and (cols[1], cols[3])
+        self.tall = [(r[0], r[2]) for a, b in self.tall if (r := shift.moved((a, 1, b, MAX_COL)))]
+        restyled = []
+        for rect in self.restyled:
+            now = shift.moved(rect)
+            if shift.reaches(rect) and not shift.covers(rect):
+                r1, c1, r2, c2 = rect
+                n = shift.size
+                now = (r1, c1, min(r2 + n, MAX_ROW), c2) if shift.down else (r1, c1, r2, min(c2 + n, MAX_COL))
+                if shift.deleted:
+                    now = (max(r1 - n, 1), c1, r2, c2) if shift.down else (r1, max(c1 - n, 1), r2, c2)
+            if now is not None:
+                restyled.append(now)
+        self.restyled = restyled

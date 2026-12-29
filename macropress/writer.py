@@ -20,9 +20,9 @@ from lxml import etree
 
 from .errors import VBANotImplemented
 from .excel import PENDING, area_text, col_letters, parse_area
-from .excel.addresses import moved_references
 from .formula import display_syntax, file_syntax, needs_arrays, ref_size, rename_sheets
 from .numfmt import BUILTIN_FORMATS, builtin_code
+from .shifted import default_width, replay
 from .values import XLError
 from .xlsx import NS, REL_NS, Package, custom_formats, read_workbook
 
@@ -116,17 +116,21 @@ def save_workbook(book, original_path, out_path):
         raise VBANotImplemented("saving over the input workbook: write the updated copy to another path")
     if book.calc_on_save:
         book.recalc_all()  # Excel recalculates before saving, unless the workbook says not to
-    base = read_workbook(original_path)
+    book.settle()
     pkg = Package(original_path)
+    shifted = any(sheet is not None for sheet, _, _ in book.shifts)
+    if shifted:  # cells put in or taken out: the parts that name cells follow, and what is left is compared
+        replay(pkg, book, _check_moves)
+    base = read_workbook(original_path, pkg)
     if len(base.sheets) != len(book.sheets):
         raise VBANotImplemented("saving after sheets were added or deleted")
     sst = _shared_string_index(pkg)
-    styles = _Styles(pkg.zip.read("xl/styles.xml")) if "xl/styles.xml" in pkg.names else None
+    styles = _Styles(pkg.read("xl/styles.xml")) if "xl/styles.xml" in pkg.names else None
     renamed = {
         old.name.lower(): new.name for old, new in zip(base.sheets, book.sheets, strict=False) if old.name != new.name
     }
     rels = {rid: target for rid, _, target in pkg.rels("xl/workbook.xml")}
-    wb_root = etree.fromstring(pkg.zip.read("xl/workbook.xml"))
+    wb_root = etree.fromstring(pkg.read("xl/workbook.xml"))
     sheet_parts = [rels[s.get(f"{{{R}}}id")] for s in wb_root.iter(q("sheet"))]
 
     patched = {}
@@ -156,29 +160,32 @@ def save_workbook(book, original_path, out_path):
         view_changed = (old.sel, old.active_cell, old in base.selected) != (new.sel, new.active_cell, selected)
         lines = _changed_lines(old, new)
         protection = _protection_change(book, old, new)
-        changed = cells or any(lines) or protection is not False or old_af != new_af or view_changed
-        if not (changed or old.hidden_rows != new.hidden_rows):
+        apart = set(old.merged) - set(new.merged)  # merged cells Clear took apart
+        changed = cells or any(lines) or protection is not False or old_af != new_af or view_changed or apart
+        hidden = (old.hidden_rows, old.hidden_cols) != (new.hidden_rows, new.hidden_cols)
+        if not (changed or hidden):
             continue
         patched[part] = _patch_sheet(
-            pkg.zip.read(part), old, new, cells, sst, selected, old_af != new_af, metadata.cm, styles, lines,
-            protection,
+            pkg.read(part), old, new, cells, sst, selected, old_af != new_af, metadata.cm, styles, lines,
+            protection, apart,
         )  # fmt: skip
         if old_af != new_af:
             filter_refs[i] = new.autofilter
     if book.moves:
         if renamed:
             raise VBANotImplemented("saving after cells were cut and sheets renamed in one run")
-        _check_moves(pkg, book, sheet_parts)
+        if not shifted:
+            _check_moves(pkg, book, sheet_parts, book.moves)
     patched["xl/workbook.xml"] = _patch_workbook(wb_root, base, book, pending_formulas, filter_refs, renamed)
     if styles is not None and styles.changed:
         patched["xl/styles.xml"] = etree.tostring(styles.root, xml_declaration=True, encoding="UTF-8", standalone=True)
     if renamed:
         _check_renamed(pkg, patched, renamed)
-    dropped = set()
-    if formulas_changed and "xl/calcChain.xml" in pkg.names:
+    dropped = set(pkg.dropped)
+    if (formulas_changed or shifted) and "xl/calcChain.xml" in pkg.names:
         dropped.add("xl/calcChain.xml")
-        patched["xl/_rels/workbook.xml.rels"] = _drop_rel(pkg.zip.read("xl/_rels/workbook.xml.rels"), "calcChain")
-        patched["[Content_Types].xml"] = _drop_override(pkg.zip.read("[Content_Types].xml"), "/xl/calcChain.xml")
+        patched["xl/_rels/workbook.xml.rels"] = _drop_rel(pkg.read("xl/_rels/workbook.xml.rels"), "calcChain")
+        patched["[Content_Types].xml"] = _drop_override(pkg.read("[Content_Types].xml"), "/xl/calcChain.xml")
     if metadata.added:
         metadata.add(patched)
 
@@ -187,10 +194,10 @@ def save_workbook(book, original_path, out_path):
             if info.filename in dropped:
                 continue
             data = patched.get(info.filename)
-            out.writestr(info, data if data is not None else pkg.zip.read(info.filename))
+            out.writestr(info, data if data is not None else pkg.read(info.filename))
         for name in sorted(set(patched) - pkg.names):  # parts the copy has and the original had not
             out.writestr(name, patched[name])
-    return sorted(p for p in patched if p.startswith("xl/worksheets/"))
+    return sorted(p for p in {*patched, *pkg.changed} - dropped if re.fullmatch(r"xl/worksheets/[^/]+", p))
 
 
 def locked_style(xf):
@@ -270,13 +277,13 @@ _SQREF = re.compile(r'<(conditionalFormatting|dataValidation|hyperlink)\b[^>]*?\
 _SHEET_REF = re.compile(r"((?:'(?:[^']|'')+'|[A-Za-z_][\w.]*))!(\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?)")
 
 
-def _check_moves(pkg, book, sheet_parts):
+def _check_moves(pkg, book, sheet_parts, moves):
     """Cells cut and pasted take their formulas and names with them in the model. Parts of the file this does not
     rewrite (conditional formats, validation, hyperlinks, charts, pivot tables) would be left on the cells as they
     were: a save where one covers or reads the cells moved, or where they landed, is refused, as not modelled."""
     index = {s.name.lower(): i for i, s in enumerate(book.sheets)}
     areas = {}  # sheet index -> the rectangles moves took cells from or put them on
-    for src, rect, dst, landed in book.moves:
+    for src, rect, dst, landed in moves:
         areas.setdefault(index[src.lower()], []).append(rect)
         areas.setdefault(index[dst.lower()], []).append(landed)
 
@@ -286,7 +293,7 @@ def _check_moves(pkg, book, sheet_parts):
                                          for a in areas.get(i, ()))  # fmt: skip
 
     for i in areas:
-        xml = pkg.zip.read(sheet_parts[i]).decode("utf-8", "replace")
+        xml = pkg.read(sheet_parts[i]).decode("utf-8", "replace")
         xml = re.sub(r"<sheetData.*?</sheetData>", "", xml, flags=re.S)
         for kind, sqref in _SQREF.findall(xml):
             if any(hit(i, part) for part in sqref.split()):
@@ -296,7 +303,7 @@ def _check_moves(pkg, book, sheet_parts):
             continue
         if part in ("xl/workbook.xml", "xl/styles.xml", "xl/sharedStrings.xml"):
             continue
-        for name, ref in _SHEET_REF.findall(pkg.zip.read(part).decode("utf-8", "replace")):
+        for name, ref in _SHEET_REF.findall(pkg.read(part).decode("utf-8", "replace")):
             i = index.get(name.strip("'").replace("''", "'").lower())
             if i is not None and hit(i, ref):
                 raise VBANotImplemented(f"saving cells cut and pasted that {part} reads ({name}!{ref})")
@@ -311,7 +318,7 @@ def _check_renamed(pkg, patched, renamed):
     for part in sorted(pkg.names):
         if not part.startswith("xl/") or not part.endswith(".xml") or part.endswith("sharedStrings.xml"):
             continue  # docProps lists names Excel rewrites on saving; cell text may say anything
-        data = patched.get(part) or pkg.zip.read(part)
+        data = patched.get(part) or pkg.read(part)
         text = data.decode("utf-8", "replace")
         if part.startswith("xl/worksheets/"):
             text = re.sub(r"<sheetData.*?</sheetData>", "", text, flags=re.S)  # its formulas are rewritten
@@ -350,7 +357,7 @@ class _Metadata:
     def add(self, patched):
         patched["xl/metadata.xml"] = METADATA.encode("utf-8")
         name = "xl/_rels/workbook.xml.rels"
-        rels = etree.fromstring(patched.get(name) or self.pkg.zip.read(name))
+        rels = etree.fromstring(patched.get(name) or self.pkg.read(name))
         ids = {int(m.group(1)) for r in rels if (m := re.fullmatch(r"rId(\d+)", r.get("Id", "")))}
         etree.SubElement(
             rels, f"{{{PKG_REL}}}Relationship", Id=f"rId{max(ids, default=0) + 1}", Target="metadata.xml",
@@ -358,7 +365,7 @@ class _Metadata:
         )  # fmt: skip
         patched[name] = etree.tostring(rels, xml_declaration=True, encoding="UTF-8", standalone=True)
         name = "[Content_Types].xml"
-        types = etree.fromstring(patched.get(name) or self.pkg.zip.read(name))
+        types = etree.fromstring(patched.get(name) or self.pkg.read(name))
         etree.SubElement(
             types, f"{{{CT_NS}}}Override", PartName="/xl/metadata.xml",
             ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheetMetadata+xml",
@@ -394,16 +401,25 @@ def _changed_cells(old, new):
     out = []
     for r, c in sorted(keys):
         a, b = _stored(old, r, c), _stored(new, r, c)
-        if _cell_key(a) != _cell_key(b) or old.style_at(r, c) != new.style_at(r, c):
+        if _cell_key(a) != _cell_key(b) or look_at(old, r, c) != look_at(new, r, c):
             out.append((r, c, b if _cell_key(b) is not None else None))
     return out
 
 
+def look_at(sheet, r, c):
+    """The number format of a cell and whether it is locked: of its style in the model, what a style in the file says."""
+    return sheet.style_at(r, c)[:2]
+
+
 def _changed_lines(old, new):
-    """The rows and the columns formatted whole whose style the macros changed: ({row: style or None}, {col: style})."""
-    rows = {r: new.row_style(r) for r in {*old.row_formats, *new.row_formats} if old.row_style(r) != new.row_style(r)}
+    """The rows and the columns formatted whole whose look the macros changed: ({row: look or None}, {col: look})."""
+
+    def row_look(sheet, r):
+        return sheet.inherited(r, 1)[:2] if r in sheet.row_formats else None
+
+    rows = {r: row_look(new, r) for r in {*old.row_formats, *new.row_formats} if row_look(old, r) != row_look(new, r)}
     cols = {*old.col_formats, *old.col_unlocked, *new.col_formats, *new.col_unlocked}
-    return rows, {c: new.col_style(c) for c in sorted(cols) if old.col_style(c) != new.col_style(c)}
+    return rows, {c: new.col_style(c)[:2] for c in sorted(cols) if old.col_style(c)[:2] != new.col_style(c)[:2]}
 
 
 def _af_desc(af):
@@ -418,9 +434,18 @@ def _af_desc(af):
 
 
 def _patch_sheet(
-    xml, old, new, cells, sst, selected, filter_changed, default_cm=None, styles=None, lines=({}, {}), protection=False
-):
+    xml, old, new, cells, sst, selected, filter_changed, default_cm=None, styles=None, lines=({}, {}),
+    protection=False, apart=(),
+):  # fmt: skip
     root = etree.fromstring(xml)
+    merges = root.find(q("mergeCells"))
+    for el in list(merges) if apart else ():
+        if parse_area(el.get("ref")) in apart:
+            merges.remove(el)
+    if apart:
+        merges.set("count", str(len(merges)))
+        if not len(merges):
+            root.remove(merges)
     data = root.find(q("sheetData"))
     rows = {int(r.get("r")): r for r in data.findall(q("row"))}
     column_styles = [
@@ -451,12 +476,12 @@ def _patch_sheet(
     for r, c, cell in cells:
         el = cmap.get((r, c))
         if cell is None:  # emptied, or empty with another style than it had (Clear, a format set or pasted)
-            if el is None and new.style_at(r, c) != old.inherited(r, c):
+            if el is None and look_at(new, r, c) != old.inherited(r, c)[:2]:
                 el = cmap[(r, c)] = _new_cell(_row(data, rows, r), r, c, column_styles)
             if el is not None:
                 _clear(el)
                 if styles is not None:
-                    styles.apply(el, *new.style_at(r, c))
+                    styles.apply(el, *look_at(new, r, c))
                 if not (set(el.attrib) - {"r"}):
                     el.getparent().remove(el)
                     del cmap[(r, c)]
@@ -475,7 +500,7 @@ def _patch_sheet(
             spill = (spill, new.dynamic_cm.get((r, c)) or default_cm())
         _set(el, cell, sst, spill, (r, c) in new.spill_owner, keep=el.find(q("f")) if (r, c) in keep_formula else None)
         if styles is not None:
-            styles.apply(el, *cell.style)
+            styles.apply(el, *cell.style[:2])
         touched_rows.add(r)
 
     row_styles, col_styles = lines
@@ -495,13 +520,13 @@ def _patch_sheet(
         # a cell the file holds but the model needs no record of takes its row's or column's new style; one the file
         # does not hold, whose row or column has another style now, is given an element to keep its own
         for (r, c), el in cmap.items():
-            if (r, c) not in touched and old.style_at(r, c) != new.style_at(r, c):
-                styles.apply(el, *new.style_at(r, c))
+            if (r, c) not in touched and look_at(old, r, c) != look_at(new, r, c):
+                styles.apply(el, *look_at(new, r, c))
         for r, row in new.rows.items():
             for c, cell in row.items():
-                if (r, c) not in cmap and cell.style != new.inherited(r, c):
+                if (r, c) not in cmap and cell.style[:2] != new.inherited(r, c)[:2]:
                     el = cmap[(r, c)] = _new_cell(_row(data, rows, r), r, c, column_styles)
-                    styles.apply(el, *cell.style)
+                    styles.apply(el, *cell.style[:2])
 
     for r in old.hidden_rows ^ new.hidden_rows:
         row_el = _row(data, rows, r)
@@ -510,6 +535,7 @@ def _patch_sheet(
         elif "hidden" in row_el.attrib:
             del row_el.attrib["hidden"]
         touched_rows.add(r)
+    _write_hidden_cols(root, old, new)
     for r in touched_rows:
         if r in rows and "spans" in rows[r].attrib:
             del rows[r].attrib["spans"]
@@ -524,58 +550,78 @@ def _patch_sheet(
     return etree.tostring(root, xml_declaration=True, encoding="UTF-8", standalone=True)
 
 
-def _write_col_styles(root, col_styles, styles, sheet):
-    """Give the columns their new styles: a <col> that covers more columns than change is cut in parts, and a column
-    with none is given one, at the sheet's default width (a <col> with no width hides its column)."""
+def _runs(marked):
+    """[first, last, mark] of the consecutive columns marked alike, of {column: mark}."""
+    runs = []
+    for c, mark in sorted(marked.items()):
+        if runs and runs[-1][1] == c - 1 and runs[-1][2] == mark:
+            runs[-1][1] = c
+        else:
+            runs.append([c, c, mark])
+    return runs
+
+
+def _cols_of(root, lo, hi):
+    """The sheet's <cols>, made if it has none; its <col>s within these columns, one that covers others as well cut in
+    parts; and the columns among them that none covers, as [(first, last)]."""
     cols = root.find(q("cols"))
     if cols is None:
         cols = etree.Element(q("cols"))
         _insert_in_order(root, cols)
-    runs = []  # (first, last, style) of consecutive columns given the same style
-    for c, style in col_styles.items():
-        if runs and runs[-1][1] == c - 1 and runs[-1][2] == style:
-            runs[-1][1] = c
-        else:
-            runs.append([c, c, style])
-    for lo, hi, style in runs:
-        for el in list(cols):
-            first, last = int(el.get("min")), int(el.get("max"))
-            if first <= hi and last >= lo and (first < lo or last > hi):  # cut it where the run starts and ends
-                for a, b in ((first, lo - 1), (max(first, lo), min(last, hi)), (hi + 1, last)):
-                    if a <= b:
-                        part = copy.deepcopy(el)
-                        part.set("min", str(a))
-                        part.set("max", str(b))
-                        el.addprevious(part)
-                cols.remove(el)
-        covered = []
-        for el in cols:
-            first, last = int(el.get("min")), int(el.get("max"))
-            if lo <= first and last <= hi:
-                styles.apply(el, *style, attr="style")
-                covered.append((first, last))
-        start = lo
-        for first, last in sorted(covered) + [(hi + 1, hi + 1)]:
-            if start < first and tuple(style) != (None, True):
-                el = etree.Element(q("col"), min=str(start), max=str(first - 1), width=_default_width(root, sheet))
-                styles.apply(el, *style, attr="style")
-                later = [x for x in cols if int(x.get("min")) > start]
-                (later[0].addprevious(el) if later else cols.append(el))
-            start = last + 1
+    held, bare, start = [], [], lo
+    for el in list(cols):
+        first, last = int(el.get("min")), int(el.get("max"))
+        if first > hi or last < lo:
+            continue
+        for a, b in ((first, lo - 1), (max(first, lo), min(last, hi)), (hi + 1, last)):
+            if a <= b:
+                part = copy.deepcopy(el)
+                part.set("min", str(a))
+                part.set("max", str(b))
+                el.addprevious(part)
+                if lo <= a and b <= hi:
+                    held.append(part)
+        cols.remove(el)
+    for el in sorted(held, key=lambda el: int(el.get("min"))):
+        if start < int(el.get("min")):
+            bare.append((start, int(el.get("min")) - 1))
+        start = int(el.get("max")) + 1
+    return cols, held, bare + ([(start, hi)] if start <= hi else [])
 
 
-def _default_width(root, sheet):
-    """The width, as the file writes widths, of a column the sheet gives no width of its own: the sheet's default if
-    the file says it, else the one Excel for Windows works out from the base width and the widest digit of Calibri 11
-    (seven pixels), in whole steps of eight pixels. A workbook with another font may show it a little otherwise."""
-    pr = root.find(q("sheetFormatPr"))
-    if pr is not None and pr.get("defaultColWidth"):
-        return pr.get("defaultColWidth")
-    if sheet.book.app is not None:
-        sheet.book.app.note("COLUMN-WIDTH-DEFAULT")
-    base = int(pr.get("baseColWidth", 8)) if pr is not None else 8
-    pixels = -(-(base * 7 + 5) // 8) * 8
-    return repr(math.trunc(pixels / 7 * 256) / 256)
+def _add_col(cols, first, last, **attrs):
+    el = etree.Element(q("col"), min=str(first), max=str(last), **attrs)
+    later = [x for x in cols if int(x.get("min")) > first]
+    (later[0].addprevious(el) if later else cols.append(el))
+    return el
+
+
+def _write_col_styles(root, col_styles, styles, sheet):
+    """Give the columns their new styles: a column with no <col> is given one, at the sheet's default width (a <col>
+    with no width hides its column)."""
+    for lo, hi, style in _runs(col_styles):
+        cols, held, bare = _cols_of(root, lo, hi)
+        for el in held:
+            styles.apply(el, *style, attr="style")
+        for first, last in bare if tuple(style) != (None, True) else ():
+            styles.apply(_add_col(cols, first, last, width=default_width(root, sheet.book)), *style, attr="style")
+
+
+def _write_hidden_cols(root, old, new):
+    """Hide the columns hidden since, as Excel writes it: one with no width of its own at a width of 0. Shown again,
+    that one has the width of the sheet's other columns."""
+    changed = {c: c in new.hidden_cols for c in old.hidden_cols ^ new.hidden_cols}
+    for lo, hi, hide in _runs(changed):
+        cols, held, bare = _cols_of(root, lo, hi)
+        for el in held:
+            if hide:
+                el.set("hidden", "1")
+                continue
+            el.attrib.pop("hidden", None)
+            if float(el.get("width", 0)) == 0:
+                el.set("width", default_width(root, new.book))
+        for first, last in bare if hide else ():
+            _add_col(cols, first, last, width="0", hidden="1", customWidth="1")
 
 
 def _protection_change(book, old, new):
@@ -834,17 +880,14 @@ def _patch_workbook(root, base, book, pending_formulas, filter_refs, renamed=Non
             el = etree.Element(q("workbookProtection"), protection[1])
             later = [c for c in root if etree.QName(c).localname in WORKBOOK_ORDER[4:]]
             (later[0].addprevious(el) if later else root.append(el))
-    if renamed:  # a defined name follows its sheet's new name, as in Excel
+    if renamed or book.shifts:  # a defined name follows its sheet's new name and the cells it names, as in Excel
+        read = {key: iter(refs) for key, refs in book.names.items()}
         for d in root.iter(q("definedName")):
-            d.text = rename_sheets(d.text or "", renamed)
-    if book.moves:  # and the cells it names, where they were cut and pasted
-        sheets = {s.name.lower(): s for s in book.sheets}
-        for d in root.iter(q("definedName")):
-            text = d.text or ""
-            for src, rect, dst, landed in book.moves:
-                cut, dest = (sheets[src.lower()], *rect), (sheets[dst.lower()], landed[0], landed[1])
-                text = moved_references(text, None, None, cut, dest, lambda n: sheets.get(n.lower()))
-            d.text = text
+            text = next(read[d.get("name").lower()])[1] if d.get("name").lower() in read else None
+            if d.get("name") == "_xlnm._FilterDatabase":  # replay() moved it, or took it out, with the filter
+                d.text = rename_sheets(d.text or "", renamed or {})
+            elif text is not None and text != (d.text or "").strip():
+                d.text = text
     view = root.find(f"{q('bookViews')}/{q('workbookView')}")
     if view is not None and book.active is not None:
         tab = book.sheets.index(book.active)

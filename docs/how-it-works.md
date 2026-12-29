@@ -80,6 +80,7 @@ The converted functions run against the model:
 | [excel/](../macropress/excel/) | Excel's objects: `Application`, `Workbook`, `Worksheet`, `Range`, `Sort`, `AutoFilter`, `WorksheetFunction`, copy and paste, the selection and grouped sheets |
 | [entry.py](../macropress/entry.py), [numfmt.py](../macropress/numfmt.py) | What Excel makes of text written to a cell (`"$5"`, `"5%"`, `"1,234"`), and number formats: what VBA reads from a cell that has one, and which format a write leaves |
 | [formula.py](../macropress/formula.py) | Worksheet formulas: a tokenizer and parser for Excel's formula syntax, and an evaluator for the functions listed in [supported.md](supported.md) |
+| [excel/shifting.py](../macropress/excel/shifting.py) | `Range.Insert` and `Range.Delete`: one rule for where a reference goes, and everything that follows the cells |
 | [excel/book.py](../macropress/excel/book.py) | Recalculation: which formulas read which cells (an index, so a write finds them without passing the rest), which are stale after a write, and calculating them before their values are read |
 
 Cells hold values the way Excel stores them: numbers as floats, text as strings, `TRUE` and `FALSE` as booleans,
@@ -91,9 +92,12 @@ like a date, is refused rather than guessed.
 
 MacroPress doesn't write a new workbook. It copies the original package and rewrites only what changed: the cells of
 the sheets the macros touched (values, formulas, number formats where needed), hidden rows and AutoFilters, the active
-sheet, and defined names. Every other part (the VBA project, styles, drawings, charts, other sheets) is copied byte for
-byte, so whatever MacroPress doesn't model is kept, not lost. Changes it cannot save faithfully, such as a sheet added
-or deleted, or a renamed sheet that a chart still refers to, stop the save rather than produce a broken file.
+sheet, and defined names. Where macros inserted or deleted cells, [shifted.py](../macropress/shifted.py) first makes
+the same changes, in the same order, on every part that names a cell: looks, merged areas, conditional formats,
+validation, links, tables, notes, shapes, charts and pivot sources. Every other part (the VBA project, styles,
+drawings, charts, other sheets) is copied byte for byte, so whatever MacroPress doesn't model is kept, not lost.
+Changes it cannot save faithfully, such as a sheet added or deleted, or a renamed sheet that a chart still refers to,
+stop the save rather than produce a broken file.
 
 ## 8. Report ([api.py](../macropress/api.py), [snapshot.py](../macropress/snapshot.py), [ledger.py](../macropress/ledger.py))
 

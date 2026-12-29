@@ -809,13 +809,19 @@ def f_clean(ev, args):
     return "".join(ch for ch in text(ev.ev(args[0])) if ord(ch) >= 32)
 
 
-def _first(v):
-    """N's and T's argument: a range gives its first cell, wherever the formula is."""
-    return v.cell(0, 0) if isinstance(v, Array) else v
+def _first_or_each(ev, node, fn):
+    """N's and T's argument: a range gives its first cell, wherever the formula is; an array is gone through value by
+    value (recorded). A name that stands for one, in a formula that is not a dynamic array, is #VALUE! on its own and
+    an array inside another function: not modelled."""
+    v = ev.ev(node)
+    if isinstance(v, Array) and v.rect is not None:
+        v = v.cell(0, 0)
+    elif isinstance(v, Array) and not ev.arrays and ev.named_array(node):
+        raise VBANotImplemented("N or T of a name that stands for an array")
+    return fx.each_value(fn, [v]) if isinstance(v, Array) else fn(v)
 
 
-def f_n(ev, args):
-    v = _first(ev.ev(args[0]))
+def _n_of(v):
     if isinstance(v, XLError):
         raise _Err(v)
     if isinstance(v, bool):
@@ -823,11 +829,18 @@ def f_n(ev, args):
     return float(v) if isinstance(v, (int, float)) else 0.0
 
 
-def f_t(ev, args):
-    v = _first(ev.ev(args[0]))
+def _t_of(v):
     if isinstance(v, XLError):
         raise _Err(v)
     return v if isinstance(v, str) else ""
+
+
+def f_n(ev, args):
+    return _first_or_each(ev, args[0], _n_of)
+
+
+def f_t(ev, args):
+    return _first_or_each(ev, args[0], _t_of)
 
 
 def f_value(ev, args):

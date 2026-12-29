@@ -35,7 +35,7 @@ from ..values import (
     to_str,
     typed_number,
 )
-from . import finding, looks
+from . import finding, looks, shifting
 from .addresses import (
     R1C1Formula,
     area_text,
@@ -86,6 +86,7 @@ class Clipboard:
         self.sheet, self.rows, self.c1, self.c2, self.cut = sheet, rows, c1, c2, cut
         self.cols = list(range(c1, c2 + 1)) if cols is None else cols
         self.values = values
+        self.unsure = False  # cells were deleted since, which may have ended the copy
 
 
 # AutoFill's Type:= and what each does here; others are not modelled
@@ -110,19 +111,65 @@ class Range(VBAObject):
         if r1 < 1 or c1 < 1 or r2 > MAX_ROW or c2 > MAX_COL:
             raise VBARuntimeError(1004, "Application-defined or object-defined error")
         self.sheet = sheet
-        self.r1, self.c1, self.r2, self.c2 = r1, c1, r2, c2
+        self._areas, self._seen = [(r1, c1, r2, c2)], len(sheet.log)
         self.group = group
         self.view = view
         self.origin = origin  # the cell a write here is for, when not the first, and its format: see MultiAreaRange
 
     @property
     def rect(self):
-        return (self.r1, self.c1, self.r2, self.c2)
+        if self._seen != len(self.sheet.log) or not self._areas:
+            self._catch_up()
+        return self._areas[0]
+
+    r1 = property(lambda self: self.rect[0])
+    c1 = property(lambda self: self.rect[1])
+    r2 = property(lambda self: self.rect[2])
+    c2 = property(lambda self: self.rect[3])
 
     @property
     def areas(self):
         """The rectangles the range is made of, in its order: one, but for a MultiAreaRange."""
-        return [self.rect]
+        if self._seen != len(self.sheet.log) or not self._areas:
+            self._catch_up()
+        return list(self._areas)
+
+    def _catch_up(self):
+        """The range names the cells it was made for, wherever inserts, deletes and cuts have moved them since; one
+        whose cells are all gone is error 424 (recorded). An area of several that is gone is left out."""
+        log = self.sheet.log
+        while self._seen < len(log) and self._areas:
+            moved = log[self._seen]
+            self._seen += 1
+            now = [moved.follow(self.sheet, area) for area in self._areas]
+            if shifting.UNSURE in now:
+                self._seen -= 1  # it stays so, whenever it is used
+                raise VBANotImplemented(
+                    "a range in a variable, after a cut that took part of it or took it to another sheet"
+                )
+            self._areas = [area for area in now if area is not None]
+        self._seen = len(log)
+        if not self._areas:
+            raise VBARuntimeError(424, "Object required")
+
+    def vba_member(self, name, args=(), kwargs=None):
+        self._ready(name)
+        return super().vba_member(name, args, kwargs)
+
+    def vba_let_member(self, name, args, kwargs, value):
+        self._ready(name)
+        return super().vba_let_member(name, args, kwargs, value)
+
+    # what a loop that deletes rows one by one asks of a range, none of which reads a formula's text
+    _PLAIN = frozenset("delete value value2 text row column rows columns cells count entirerow address offset resize item "
+                       "worksheet parent areas hidden".split())  # fmt: skip
+
+    def _ready(self, name):
+        """Before a member is asked of the range: its cells are still there, and formulas have followed the rows
+        deleted, unless it is one that does not turn on them."""
+        self.areas  # noqa: B018 - error 424 for a range whose cells are gone
+        if self.sheet.book._gone is not None and name.lower() not in self._PLAIN:
+            self.sheet.book.settle()
 
     @property
     def app(self):
@@ -219,11 +266,11 @@ class Range(VBAObject):
             sheet.guard("contents", areas)
 
     def _written_areas(self):
-        """The parts of the range that a write or a clear reaches. On a filtered sheet these are the rows the filter
-        shows, each run of them on its own (an array written to the range starts again in each); a range whose rows
-        the filter all hides is reached whole."""
+        """The parts of the range that a write or a clear reaches. While a filter hides rows these are the rows shown,
+        hidden by the filter or by hand (recorded), each run of them on its own (an array written to the range starts
+        again in each); a range whose rows are all hidden is reached whole."""
         sheet = self.sheet
-        hidden = sheet.hidden_rows - sheet.manual_hidden if sheet.in_filter_mode() else ()
+        hidden = sheet.hidden_rows if sheet.in_filter_mode() else ()
         hidden = sorted(r for r in hidden if self.r1 <= r <= self.r2)
         if not hidden or len(hidden) == self.r2 - self.r1 + 1:
             return [self.rect]
@@ -552,13 +599,32 @@ class Range(VBAObject):
     get_item = get_cells
 
     def vba_iter(self):
-        if self.view == "rows":
-            return [Range(self.sheet, r, self.c1, r, self.c2) for r in range(self.r1, self.r2 + 1)]
-        if self.view == "columns":
-            return [Range(self.sheet, self.r1, c, self.r2, c) for c in range(self.c1, self.c2 + 1)]
-        if self.get_count() > 1_000_000:
+        """For Each: the cells (or the rows, or the columns) by their number in the range as it then is, areas in
+        turn, so that a loop that deletes the row it is on passes over the next (recorded)."""
+        if self.view == "cells" and self.get_count() > 1_000_000:
             raise VBANotImplemented("For Each over a very large range")
-        return [Range(self.sheet, r, c, r, c) for r in range(self.r1, self.r2 + 1) for c in range(self.c1, self.c2 + 1)]
+        sheet, given = self.sheet, 0
+        while True:
+            seen, start = len(sheet.log), 0
+            for r1, c1, r2, c2 in self.areas:
+                across = 1 if self.view == "rows" else c2 - c1 + 1
+                size = across if self.view == "columns" else (r2 - r1 + 1) * across
+                for i in range(max(given - start, 0), size):
+                    given += 1
+                    if self.view == "rows":
+                        yield Range(sheet, r1 + i, c1, r1 + i, c2)
+                    elif self.view == "columns":
+                        yield Range(sheet, r1, c1 + i, r2, c1 + i)
+                    else:
+                        r, c = r1 + i // across, c1 + i % across
+                        yield Range(sheet, r, c, r, c)
+                    if len(sheet.log) != seen:
+                        break
+                if len(sheet.log) != seen:
+                    break
+                start += size
+            else:
+                return
 
     def get_rows(self, rowindex=None):
         rows = Range(self.sheet, *self.rect, view="rows")
@@ -588,11 +654,20 @@ class Range(VBAObject):
     def get_hidden(self):
         if self.view == "cells" and ((self.c1, self.c2) == (1, MAX_COL) or (self.r1, self.r2) == (1, MAX_ROW)):
             raise VBANotImplemented('Hidden of whole rows or columns named as cells (Range("7:7")), not as Rows')
-        if self.c1 == 1 and self.c2 == MAX_COL:
+        whole = self._whole()
+        if whole == "rows":
             return all(r in self.sheet.hidden_rows for r in range(self.r1, self.r2 + 1))
-        if self.r1 == 1 and self.r2 == MAX_ROW:
+        if whole == "columns":
             return all(c in self.sheet.hidden_cols for c in range(self.c1, self.c2 + 1))
         raise VBARuntimeError(1004, "Unable to get the Hidden property of the Range class")
+
+    def _whole(self):
+        """Whether the range is whole rows or whole columns ("rows", "columns" or None). The whole sheet is both: its
+        columns where Columns or EntireColumn gave it, else its rows."""
+        rows, columns = (self.c1, self.c2) == (1, MAX_COL), (self.r1, self.r2) == (1, MAX_ROW)
+        if rows and not (columns and self.view == "columns"):
+            return "rows"
+        return "columns" if columns else None
 
     def let_hidden(self, value):
         """Hide whole rows or columns, as Rows, Columns, EntireRow or EntireColumn give them: Range("7:7").Hidden is
@@ -601,10 +676,11 @@ class Range(VBAObject):
         hide = bool(default_value(value))
         if self.view == "cells":
             raise VBARuntimeError(1004, "Unable to set the Hidden property of the Range class")
-        if self.c1 == 1 and self.c2 == MAX_COL:
+        whole = self._whole()
+        if whole == "rows":
             self.sheet.guard("rows")
             target, rng = self.sheet.hidden_rows, range(self.r1, self.r2 + 1)
-        elif self.r1 == 1 and self.r2 == MAX_ROW:
+        elif whole == "columns":
             self.sheet.guard("columns")
             target, rng = self.sheet.hidden_cols, range(self.c1, self.c2 + 1)
         else:
@@ -618,6 +694,8 @@ class Range(VBAObject):
         self.sheet.changed = True
         if target is self.sheet.hidden_rows:
             self.sheet.book.rows_shown_changed(self.sheet)
+        elif hide:
+            self.sheet.hid_columns(self.c1, self.c2)
 
     def get_end(self, direction):
         """Ctrl+arrow from the range's first cell: to the end of the filled cells it is in, or to the next filled
@@ -658,33 +736,7 @@ class Range(VBAObject):
         return Range(sheet, at, c, at, c) if d in (-4121, -4162) else Range(sheet, r, at, r, at)
 
     def get_currentregion(self):
-        sheet = self.sheet.fresh()
-        r1, c1, r2, c2 = self.r1, self.c1, self.r1, self.c1
-
-        def any_value(rr1, cc1, rr2, cc2):
-            for r in range(max(rr1, 1), min(rr2, MAX_ROW) + 1):
-                row = sheet.rows.get(r)
-                if not row:
-                    continue
-                for c in row:
-                    if max(cc1, 1) <= c <= min(cc2, MAX_COL) and not sheet.is_empty(r, c):
-                        return True
-            return False
-
-        # Each side grows as far as it can before the next is tried, so a long table costs one pass down its rows, not
-        # one pass per row; the region it ends at is the same.
-        changed = True
-        while changed:
-            changed = False
-            while r1 > 1 and any_value(r1 - 1, c1 - 1, r1 - 1, c2 + 1):
-                r1, changed = r1 - 1, True
-            while r2 < MAX_ROW and any_value(r2 + 1, c1 - 1, r2 + 1, c2 + 1):
-                r2, changed = r2 + 1, True
-            while c1 > 1 and any_value(r1 - 1, c1 - 1, r2 + 1, c1 - 1):
-                c1, changed = c1 - 1, True
-            while c2 < MAX_COL and any_value(r1 - 1, c2 + 1, r2 + 1, c2 + 1):
-                c2, changed = c2 + 1, True
-        return Range(sheet, r1, c1, r2, c2)
+        return Range(self.sheet, *self.sheet.region(self.r1, self.c1))
 
     # --- selection ---
     def m_select(self):
@@ -734,10 +786,11 @@ class Range(VBAObject):
         return True
 
     def m_delete(self, shift=None):
-        raise VBANotImplemented("Range.Delete (shifting cells and every reference to them)")
+        """The cells go and the rest close up: see shifting.py."""
+        return shifting.delete(self, shift)
 
     def m_insert(self, shift=None, copyorigin=None):
-        raise VBANotImplemented("Range.Insert (shifting cells and every reference to them)")
+        return shifting.insert(self, shift, copyorigin)
 
     # --- finding ---
     def m_find(self, what, after=None, lookin=None, lookat=None, searchorder=None, searchdirection=None, matchcase=None,
@@ -770,6 +823,7 @@ class Range(VBAObject):
         if self.view == "columns":
             sheet.guard("columns")
             sheet.show_columns(self.c1, self.c2, True)
+            sheet.fit_widths(self.c1, self.c2)
             sheet.looks.restyle(1, self.c1, MAX_ROW, self.c2)
         else:
             sheet.guard("rows")
@@ -808,6 +862,8 @@ class Range(VBAObject):
         width = looks.size(self, "ColumnWidth", value, 255)
         self.sheet.guard("columns")
         self.sheet.show_columns(self.c1, self.c2, width > 0)
+        if width > 0:  # as a file has it: with the cell's padding
+            self.sheet.set_widths(dict.fromkeys(range(self.c1, self.c2 + 1), width + 0.71))
         self.sheet.looks.restyle(1, self.c1, MAX_ROW, self.c2)
         looks.count(self.app, "ColumnWidth")
 
@@ -876,6 +932,7 @@ class Range(VBAObject):
             raise VBANotImplemented("cutting more than a million cells that are not whole rows or columns")
         src.fresh()
         dst.fresh()
+        book.settle()
         cells = {}  # what the cells cut hold, and their styles, before anything moves
         if whole:
             for r, row in src.rows.items():
@@ -904,7 +961,11 @@ class Range(VBAObject):
             key: [(scope, self._moved_name(ref, cut, dest, by_name)) for scope, ref in refs]
             for key, refs in book.names.items()
         }
-        src.clear_rect(*self.rect, formats=True)
+        if (r1, r2) == (1, MAX_ROW):  # whole columns take their widths with them, and leave the sheet's (recorded)
+            widths = {c: src.own_widths.get(c) for c in range(c1, c2 + 1)}
+            src.set_widths(dict.fromkeys(widths))
+            dst.set_widths({c + dc: width for c, width in widths.items()})
+        src.vacate(*self.rect)
         dst.clear_rect(*landed, formats=False)
         for (r, c), cell in cells.items():
             dst._store(r + dr, c + dc, cell.value, cell.formula, *cell.style)
@@ -915,8 +976,11 @@ class Range(VBAObject):
             sheet.changed = True
             book.register_formula(sheet, r, c, text, False)
         book.names = names
-        book.moves.append((src.name, self.rect, dst.name, landed))
-        self.app.note("CUT-MOVES-REFERENCES", f"{src.name}!{area_text(*self.rect)} to {dst.name}!{area_text(*landed)}")
+        cut_rect = self.rect
+        book.note_move((src.name, cut_rect, dst.name, landed))
+        for sheet in {src, dst}:
+            sheet.log.append(shifting.CutMoved(src, cut_rect, dst, landed))
+        self.app.note("CUT-MOVES-REFERENCES", f"{src.name}!{area_text(*cut_rect)} to {dst.name}!{area_text(*landed)}")
         dst.changed = True
         book.cells_changed(dst, *landed)
 
@@ -939,7 +1003,7 @@ class Range(VBAObject):
                     raise VBANotImplemented("cutting cells of a table, or onto them")
             if whole and (
                 any(rect[0] <= r <= rect[2] for r in (*sheet.hidden_rows, *sheet.row_formats))
-                or any(rect[1] <= c <= rect[3] for c in (*sheet.hidden_cols, *sheet.col_formats, *sheet.col_unlocked))
+                or any(rect[1] <= c <= rect[3] for c in (*sheet.hidden_cols, *sheet.styled_cols()))
             ):
                 raise VBANotImplemented("cutting whole rows or columns that are hidden or formatted whole")
 
@@ -950,7 +1014,7 @@ class Range(VBAObject):
         return ref if moved == text else ("=" if ref.startswith("=") else "") + moved
 
     def m_pastespecial(self, paste=None, operation=None, skipblanks=None, transpose=None):
-        clip = self.app.clipboard
+        clip = self.app.copied()
         if clip is None or clip.cut:  # cells cut are pasted whole, by Worksheet.Paste
             raise VBARuntimeError(1004, "PasteSpecial method of Range class failed")
         self._single_sheet_target("PasteSpecial")
@@ -981,12 +1045,19 @@ class Range(VBAObject):
             )
             if hidden or self.sheet.protects():
                 raise VBANotImplemented("pasting column widths to or from hidden columns, or onto a protected sheet")
+            self._take_widths(clip, self.c1, c2)
             self.sheet.looks.restyle(1, self.c1, MAX_ROW, c2)
             return True
         if mode not in types:
             raise VBANotImplemented(f"PasteSpecial Paste:={mode}")
         self._paste(clip, *types[mode])
         return True
+
+    def _take_widths(self, clip, c1, c2, anchor=None):
+        """The columns c1 to c2 take the widths of the copied ones, over and over."""
+        widths = [clip.sheet.own_widths.get(c) for c in clip.cols]
+        first = c1 if anchor is None else anchor
+        self.sheet.set_widths({c: widths[(c - first) % len(widths)] for c in range(c1, c2 + 1)})
 
     def _paste_area(self, clip):
         """Where a paste lands: the copied block from this range's top-left cell, laid down as many times as the range
@@ -1011,7 +1082,7 @@ class Range(VBAObject):
         the rows the filter shows, as a write does; a block of cells lands whole, hidden rows and all."""
         r1, c1, r2, c2 = area
         sheet = self.sheet
-        hidden = sheet.hidden_rows - sheet.manual_hidden if sheet.in_filter_mode() else ()
+        hidden = sheet.hidden_rows if sheet.in_filter_mode() else ()
         hidden = [r for r in hidden if r1 <= r <= r2]
         if not hidden or (r1, c1) == (r2, c2):
             return range(r1, r2 + 1)
@@ -1064,9 +1135,16 @@ class Range(VBAObject):
                 src.raw_value(r, next(c for c, cell in cells.items() if cell.value is PENDING))  # raises: unknown
             copied.append((r, cells, src.row_style(r)))
         # where a cell with no record still has a style on either sheet, the paste may have to give it one
-        styled_src = [place[c] for c in {*src.col_formats, *src.col_unlocked} if c in place]
+        styled_src = [place[c] for c in src.styled_cols() if c in place]
         formatted = {c for o in styled_src for c in across(o)}
-        formatted |= {c for c in {*dest.col_formats, *dest.col_unlocked} if c1 <= c <= c2}
+        formatted |= {c for c in dest.styled_cols() if c1 <= c <= c2}
+        col_styles = {sc: src.col_style(sc) for sc in clip.cols}
+        if formats and height == MAX_ROW:  # whole columns bring their widths
+            self._take_widths(clip, c1, c2, ac)
+        whole_cols = formats and height == MAX_ROW and not whole_rows
+        if whole_cols:  # the columns' own styles come with them: cells of rows formatted whole need records, no others
+            dest._set_col_styles({c: col_styles[sc] for sc, o in place.items() for c in across(o)})
+            formatted = set()
         if whole_rows:
             self.app.note("PASTE-WHOLE-ROWS")
         pasted_formulas = []
@@ -1082,9 +1160,7 @@ class Range(VBAObject):
                     columns |= set(range(c1, c2 + 1))
             had = {c: old[c].style if c in old else dest.inherited(dr, c) for c in columns}
             if formats and whole_rows:  # the row's own style comes with it
-                if dest.row_formats.pop(dr, False) is not False:
-                    dest.left(r=dr)
-                dest.row_unlocked.discard(dr)
+                dest._forget_row_style(dr)
                 if row_style is not None:
                     dest._set_row_style(dr, row_style)
             row = {c: cell for c, cell in old.items() if not c1 <= c <= c2}
@@ -1096,7 +1172,7 @@ class Range(VBAObject):
                 elif cell is not None:
                     style = cell.style
                 else:
-                    style = row_style if row_style is not None else src.col_style(sc)
+                    style = row_style if row_style is not None else col_styles[sc]
                 value = formula = None
                 if what == "formats":
                     value, formula = (prev.value, prev.formula) if prev is not None else (None, None)
@@ -1200,7 +1276,7 @@ class Range(VBAObject):
             area = (r2 + 1, c1, dest.r2, c2) if dest.r1 == r1 else (dest.r1, c1, r1 - 1, c2)
         else:
             area = (r1, c2 + 1, r2, dest.c2) if dest.c1 == c1 else (r1, dest.c1, r2, c1 - 1)
-        hidden = sheet.hidden_rows - sheet.manual_hidden if sheet.in_filter_mode() else ()
+        hidden = sheet.hidden_rows if sheet.in_filter_mode() else ()
         if any(area[0] <= r <= area[2] for r in hidden):
             raise VBANotImplemented("AutoFill into rows a filter hides (Excel fills nothing)")
         sheet.check_merged(*dest.rect)
@@ -1451,17 +1527,14 @@ class MultiAreaRange(Range):
     is not modelled, and code that wants one rectangle cannot take one from it (rect stops the run)."""
 
     def __init__(self, sheet, areas, view="cells"):
-        self.sheet, self._areas, self.view, self.group, self.origin = sheet, [tuple(a) for a in areas], view, None, None
+        self.sheet, self.view, self.group, self.origin = sheet, view, None, None
+        self._areas, self._seen = [tuple(a) for a in areas], len(sheet.log)
 
     @property
     def rect(self):
         raise VBANotImplemented("a range of several areas, where one rectangle is taken")
 
     r1 = c1 = r2 = c2 = rect
-
-    @property
-    def areas(self):
-        return list(self._areas)
 
     def __repr__(self):
         return f"Range({self.sheet.name}!{','.join(area_text(*a) for a in self._areas)})"
@@ -1481,14 +1554,14 @@ class MultiAreaRange(Range):
         return Range(self.sheet, *area, view=view or self.view)
 
     def _first(self):
-        return self._part(self._areas[0])
+        return self._part(self.areas[0])
 
     # --- what the first area answers ---
     def get_row(self):
-        return self._areas[0][0]
+        return self.areas[0][0]
 
     def get_column(self):
-        return self._areas[0][1]
+        return self.areas[0][1]
 
     def vba_default_get(self):
         return self._first()._value()
@@ -1513,8 +1586,8 @@ class MultiAreaRange(Range):
 
     def get_cells(self, rowindex=None, columnindex=None):
         if rowindex is None and columnindex is None:
-            return MultiAreaRange(self.sheet, self._areas)
-        return self._part(self._areas[0], "cells").get_cells(rowindex, columnindex)
+            return MultiAreaRange(self.sheet, self.areas)
+        return self._part(self.areas[0], "cells").get_cells(rowindex, columnindex)
 
     get_item = get_cells
 
@@ -1529,13 +1602,13 @@ class MultiAreaRange(Range):
         """The cells, a cell in two areas twice; of Rows, Columns or EntireRow, the first area's rows or columns
         (recorded: Range("A1,B1").EntireRow.Count is 1)."""
         if self.view == "cells":
-            return sum(size(a) for a in self._areas)
+            return sum(size(a) for a in self.areas)
         return self._first().get_count()
 
     def get_address(self, rowabsolute=None, columnabsolute=None, referencestyle=None, external=None, relativeto=None):
         return ",".join(
             self._part(a).get_address(rowabsolute, columnabsolute, referencestyle, external, relativeto)
-            for a in self._areas
+            for a in self.areas
         )
 
     get_areas = Range.get_areas
@@ -1545,29 +1618,27 @@ class MultiAreaRange(Range):
     get_locked = Range.get_locked
     m_select = Range.m_select
 
-    def vba_iter(self):
-        """Each area's cells (or rows, or columns) in turn (recorded)."""
-        if self.get_count() > 1_000_000 and self.view == "cells":
-            raise VBANotImplemented("For Each over a very large range")
-        return [x for area in self._areas for x in self._part(area).vba_iter()]
+    vba_iter = Range.vba_iter
+    m_delete = Range.m_delete
+    m_insert = Range.m_insert
 
     def get_rows(self, rowindex=None):
-        rows = MultiAreaRange(self.sheet, self._areas, view="rows")
+        rows = MultiAreaRange(self.sheet, self.areas, view="rows")
         return rows if rowindex is None else rows.vba_index([rowindex], {})
 
     def get_columns(self, columnindex=None):
-        cols = MultiAreaRange(self.sheet, self._areas, view="columns")
+        cols = MultiAreaRange(self.sheet, self.areas, view="columns")
         return cols if columnindex is None else cols.vba_index([columnindex], {})
 
     def get_entirerow(self):
-        return MultiAreaRange(self.sheet, [(a[0], 1, a[2], MAX_COL) for a in self._areas], view="rows")
+        return MultiAreaRange(self.sheet, [(a[0], 1, a[2], MAX_COL) for a in self.areas], view="rows")
 
     def get_entirecolumn(self):
-        return MultiAreaRange(self.sheet, [(1, a[1], MAX_ROW, a[3]) for a in self._areas], view="columns")
+        return MultiAreaRange(self.sheet, [(1, a[1], MAX_ROW, a[3]) for a in self.areas], view="columns")
 
     def get_offset(self, rowoffset=0, columnoffset=0):
         return MultiAreaRange(
-            self.sheet, [self._part(a, "cells").get_offset(rowoffset, columnoffset).rect for a in self._areas]
+            self.sheet, [self._part(a, "cells").get_offset(rowoffset, columnoffset).rect for a in self.areas]
         )
 
     def get_specialcells(self, type=None, value=None):
@@ -1578,8 +1649,8 @@ class MultiAreaRange(Range):
         """A write to each area in turn, for the first cell of the first area (recorded)."""
         if self.sheet.protects():
             raise VBANotImplemented("writing to a range of several areas on a protected sheet (unverified)")
-        first = (*self._areas[0][:2], self.sheet.format_at(*self._areas[0][:2]))
-        for area in self._areas:
+        first = (*self.areas[0][:2], self.sheet.format_at(*self.areas[0][:2]))
+        for area in self.areas:
             write(Range(self.sheet, *area, origin=first))
 
     def vba_default_let(self, value):
@@ -1598,11 +1669,11 @@ class MultiAreaRange(Range):
         self._write_each(lambda part: part.let_formular1c1(value))
 
     def let_numberformat(self, value):
-        for area in self._areas:
+        for area in self.areas:
             self._part(area, "cells").let_numberformat(value)
 
     def let_locked(self, value):
-        for area in self._areas:
+        for area in self.areas:
             self._part(area, "cells").let_locked(value)
 
     def let_hidden(self, value):
@@ -1610,21 +1681,21 @@ class MultiAreaRange(Range):
         other range of several areas it is error 1004, a Union of whole rows too (recorded)."""
         if self.view == "cells":
             raise VBARuntimeError(1004, "Unable to set the Hidden property of the Range class")
-        for area in self._areas:
+        for area in self.areas:
             self._part(area).let_hidden(value)
 
     def m_clearcontents(self):
-        for area in self._areas:
+        for area in self.areas:
             self._part(area, "cells").m_clearcontents()
         return True
 
     def m_clear(self):
-        for area in self._areas:
+        for area in self.areas:
             self._part(area, "cells").m_clear()
         return True
 
     def m_calculate(self):
-        for area in self._areas:
+        for area in self.areas:
             self.sheet.book.recalc_range(self.sheet, *area)
         return True
 
@@ -1632,7 +1703,7 @@ class MultiAreaRange(Range):
         """Copy: areas that share their columns go one under another, by their rows; areas that share their rows, side
         by side, by their columns; only their values and formats, a formula as its value (recorded). Any other shape
         is error 1004 (recorded), but for a grid of areas and for areas that overlap, not tried."""
-        areas, sheet = self._areas, self.sheet
+        areas, sheet = self.areas, self.sheet
         same_cols = len({(a[1], a[3]) for a in areas}) == 1
         same_rows = len({(a[0], a[2]) for a in areas}) == 1
         rows = sorted(r for a in areas for r in range(a[0], a[2] + 1)) if same_cols else []
@@ -1699,7 +1770,8 @@ def special_cells(rng, type, value):
         raise VBANotImplemented(f"SpecialCells Type:={kind} with a Value (unverified)")
     if kind == 11:  # xlCellTypeLastCell
         r, c = sheet.last_cell()
-        return Range(sheet, r, c, r, c)
+        merged = [m for m in sheet.merged if m[0] <= r <= m[2] and m[1] <= c <= m[3]]
+        return Range(sheet, *(merged[0] if merged else (r, c, r, c)))  # a merged area whole (recorded)
     if kind == 12:  # xlCellTypeVisible
         if single and not sheet.hidden_rows and not sheet.hidden_cols:
             return Range(sheet, *scope[0])

@@ -3558,6 +3558,403 @@ T("TTake", "tk_let", *TAKE_SET, FILL, *[x for k, f in enumerate(["=LET(a,B1,a)+C
     for x in (f'{TK}.Range("K{k}").Formula2 = {q(f)}', f'S: {TK}.Range("K{k}").NumberFormat')])
 SHEETS += [("TK", [10] * 19 + [20] + [10] * 6, [])]
 
+# ------------------------------------------------------------------------- cells, rows and columns put in and taken out
+HELPERS += '''
+Public Function Marks(ByVal rng As Object) As String
+    Dim r As Long, c As Long, s As String
+    For r = 1 To rng.Rows.Count
+        For c = 1 To rng.Columns.Count
+            If IsError(rng.Cells(r, c).Value2) Then
+                s = s & CStr(rng.Cells(r, c).Text)
+            ElseIf IsEmpty(rng.Cells(r, c).Value2) Then
+                s = s & "."
+            Else
+                s = s & CStr(rng.Cells(r, c).Value2)
+            End If
+            If c < rng.Columns.Count Then s = s & " "
+        Next c
+        If r < rng.Rows.Count Then s = s & "/"
+    Next r
+    Marks = s
+End Function
+
+Public Function Fmts(ByVal rng As Object) As String
+    Dim r As Long, c As Long, s As String
+    For r = 1 To rng.Rows.Count
+        For c = 1 To rng.Columns.Count
+            s = s & rng.Cells(r, c).NumberFormat & " "
+        Next c
+        s = s & "/"
+    Next r
+    Fmts = s
+End Function
+
+Public Function Frms(ByVal rng As Object) As String
+    Dim r As Long, c As Long, s As String
+    For r = 1 To rng.Rows.Count
+        For c = 1 To rng.Columns.Count
+            s = s & rng.Cells(r, c).Formula & " "
+        Next c
+        s = s & "/"
+    Next r
+    Frms = s
+End Function
+'''
+CELLS = ('w.Cells.Delete', 'w.Range("A1:F8").Formula = "=CHAR(64+COLUMN())&ROW()"', 'w.Range("A1:F8").Value = w.Range("A1:F8").Value')  # each cell its own address
+RISING = ('w.Range("A1:C1").Value = "h"', 'w.Range("A2:C6").Formula = "=ROW()"', 'w.Range("A2:C6").Value = w.Range("A2:C6").Value')
+ONES = ('w.Range("A1:F8").Value = 1', 's = w.UsedRange.Address')
+LSHAPE = ('w.Range("A1:A8").Value = 1', 'w.Range("B1:C2").Value = 1', 'w.Range("A1:F1").Value = 1')
+GRID, GRID2 = 'S: Marks(w.Range("A1:G9"))', 'S: Marks(w.Range("A1:B9"))'
+USED, LAST, USE = 'S: w.UsedRange.Address', 'S: w.Cells.SpecialCells(11).Address', 's = w.UsedRange.Address'
+FHIDE, FPART = 'w.Range("A1:C8").AutoFilter 1, "<>A4", 1, "<>A6"', 'w.Range("B2:C6").AutoFilter'
+FSEE, FAT = 'S: w.AutoFilter.Range.Address & w.FilterMode & " " & Vis(w)', 'S: w.AutoFilter.Range.Address'
+SEEN = ('s = ""', 'For i = 2 To 12: s = s & IIf(w.Rows(i).Hidden, "0", "1"): Next i', 'S: s')
+OWNED = []  # the sheets of the tests that need one never used before: what was formatted or in use on it would show
+
+
+def TR(module, name, *lines, fill=CELLS, own=False):
+    """A test on cells that say where they were: ShiftA, emptied first, or with own=True a sheet of its own."""
+    if own:
+        OWNED.append(f"ShiftO{len(OWNED) + 1}")
+    sheet, start = (OWNED[-1], fill[1:] if fill is CELLS else fill) if own else ("ShiftA", ("w.AutoFilterMode = False", "w.Cells.Delete", *fill))
+    T(module, name, "Dim w As Object, r As Object, i As Long, s As String, m As Object, dn As Object, sd As Object", f"Set w = {W(sheet)}", f'Set m = {W("ShiftB")}',
+      *start, *[line.replace("%S", sheet) for line in lines])
+
+
+# What goes, what closes up, what is given back
+TR("TShift", "sh_ret2", 'w.Range("B2").Delete 1', GRID, 'w.Range("B2").Delete 2', GRID, 'w.Range("B2").Insert 1', GRID, 'w.Range("B2").Insert 2', GRID, 'w.Rows(2).Delete -4159', GRID, 'w.Columns(2).Delete -4162', GRID, 'E: w.Range("B2").Insert 0', 'E: w.Range("B2").Insert "x"', 'E: w.Range("B2").Delete 0', GRID)
+TR("TShift", "sh_ret3", 'w.Rows(2).Insert -4161', GRID, 'w.Columns(2).Insert -4121', GRID, 'w.Range("B2").Insert -4159', GRID, 'w.Range("B2").Insert -4162', GRID, 'w.Range("B2").Delete -4121', GRID, 'w.Range("B2").Delete -4161', GRID)
+TR("TShift", "sh_fmt_row", 'w.Range("A2").NumberFormat = "0.00"', 'w.Range("A3").NumberFormat = "0%"', 'w.Range("B2").NumberFormat = "@"', 'w.Range("C3").NumberFormat = "0.000"', 'S: Fmts(w.Range("A1:C4"))', 'w.Rows(3).Insert', 'S: Fmts(w.Range("A1:C5"))', 'w.Rows(4).Insert CopyOrigin:=1', 'S: Fmts(w.Range("A1:C6"))', 'w.Rows(1).NumberFormat = "0.0"', 'w.Rows(1).Insert', 'S: Fmts(w.Range("A1:C3"))', 'S: w.Rows(1).NumberFormat', 'w.Rows(2).Insert CopyOrigin:=0', 'S: Fmts(w.Range("A1:C4"))', 'S: w.Range("A1:XFD1").NumberFormat', 'w.Rows("3:5").Insert', 'S: Fmts(w.Range("A1:C8"))', 'S: w.Rows(4).NumberFormat', 'S: w.UsedRange.Address', own=True)
+TR("TShift", "sh_fmt_col", 'w.Range("B1").NumberFormat = "0.00"', 'w.Range("C1").NumberFormat = "0%"', 'w.Columns(2).NumberFormat = "@"', 'w.Columns(3).Insert', 'S: Fmts(w.Range("A1:E2"))', 'S: w.Columns(3).NumberFormat', 'w.Columns(4).Insert CopyOrigin:=1', 'S: Fmts(w.Range("A1:F2"))', 'w.Columns(1).NumberFormat = "0.0"', 'w.Columns(1).Insert', 'S: Fmts(w.Range("A1:F2"))', 'S: w.UsedRange.Address', 'w.Columns("B:C").Delete', 'S: Fmts(w.Range("A1:F2"))', own=True)
+TR("TShift", "sh_fmt_cell", 'w.Range("B2").NumberFormat = "0.00"', 'w.Range("A3").NumberFormat = "0%"', 'w.Range("B3").NumberFormat = "0.0"', 'w.Range("B3").Insert -4121', 'S: Fmts(w.Range("A1:C5"))', 'w.Range("B3").Insert -4161', 'S: Fmts(w.Range("A1:C5"))', 'w.Range("B4").Insert -4121, 1', 'S: Fmts(w.Range("A1:C6"))', 'w.Range("A1").NumberFormat = "@"', 'w.Range("A1").Insert -4121', 'S: Fmts(w.Range("A1:C3"))', 'w.Range("A2").Insert -4161', 'S: Fmts(w.Range("A1:C3"))', 'w.Range("B2:B4").Delete -4162', 'S: Fmts(w.Range("A1:C6"))', 'w.Range("A3:B3").Delete -4159', 'S: Fmts(w.Range("A1:C6"))', own=True)
+TR("TShift", "sh_lock2", 'w.Rows(3).Hidden = True', 'w.Rows(3).Insert', 'S: w.Rows(3).Hidden & w.Rows(4).Hidden & w.Rows(5).Hidden', 'w.Rows(4).Hidden = True', 'w.Rows(5).Insert CopyOrigin:=1', 'S: w.Rows(4).Hidden & w.Rows(5).Hidden & w.Rows(6).Hidden', 'w.Rows("2:9").Hidden = False', 'w.Rows(3).Hidden = True', 'w.Range("A2:A4").Delete -4162', 'S: Vis(w)', 'w.Range("A2:A4").Insert -4121', 'S: Vis(w)', 'w.Rows("2:4").Delete', 'S: Vis(w)', 'w.Columns(3).Hidden = True', 'w.Columns(3).Insert', 'S: w.Columns(3).Hidden & w.Columns(4).Hidden', 'w.Columns(2).Delete', 'S: w.Columns(2).Hidden & w.Columns(3).Hidden')
+TR("TShift", "sh_obj", 'Set r = w.Range("A5")', 'w.Rows(3).Delete', 'S: r.Address & r.Value', 'w.Rows(2).Insert', 'S: r.Address & r.Value', 'w.Rows(5).Delete', 'E: s = r.Address', 'S: TypeName(r)', 'S: r Is Nothing', 'E: s = r.Value', 'E: r.Value = 5', 'Set r = w.Range("B2:C6")', 'w.Rows("3:4").Delete', 'S: r.Address', 'w.Range("B3").Delete -4162', 'S: r.Address', 'w.Range("B3:C3").Delete -4162', 'S: r.Address', 'w.Range("B1:C1").Insert -4121', 'S: r.Address', 'w.Columns(3).Insert', 'S: r.Address')
+TR("TShift", "sh_obj2", 'Set r = w.Rows(3)', 'r.Insert', 'S: r.Address', 'r.Delete', 'E: s = r.Address', 'Set r = w.Range("A3")', 'r.EntireRow.Insert', 'S: r.Address & r.Offset(-1).Address', 'Set r = w.Range("A2:A4")', 'r.Insert', 'S: r.Address', 'Set r = w.Range("A2:B3,D5:E6")', 'w.Rows(3).Delete', 'S: r.Address', 'w.Rows(2).Delete', 'S: r.Address', 'E: s = r.Areas.Count', 'Set r = w.Rows(4).Cells(2)', 'w.Rows(1).Delete', 'S: r.Address', 'Set r = w.Range("A1:C3").Rows(2)', 'w.Rows(1).Delete', 'S: r.Address', 'Set r = w.Range("B:B")', 'w.Columns(1).Insert', 'S: r.Address', 'w.Rows(3).Delete', 'S: r.Address', 'Set r = w.UsedRange', 'w.Rows(3).Insert', 'S: r.Address')
+TR("TShift", "sh_each", 'For Each r In w.Range("A1:A8")', 's = s & r.Value', 'If r.Row = 2 Or r.Row = 3 Then r.EntireRow.Delete', 'Next', 'S: s', GRID, *CELLS, 's = ""', 'For Each r In w.Range("A1:A8").Rows', 's = s & r.Cells(1, 1).Value & ","', 'If r.Cells(1, 1).Value = "A3" Then r.EntireRow.Delete', 'Next', 'S: s', GRID, *CELLS, 's = ""', 'For Each r In w.Range("A1:A6")', 's = s & r.Value & ","', 'If r.Value = "A2" Then r.EntireRow.Insert', 'If Len(s) > 60 Then Exit For', 'Next', 'S: s', GRID, *CELLS, 's = ""', 'For i = 2 To 8', 'If w.Cells(i, 1).Value = "A3" Or w.Cells(i, 1).Value = "A4" Then w.Rows(i).Delete', 'Next', GRID, 'For i = 5 To 2 Step -1', 'w.Rows(i).Insert', 'Next', GRID)
+TR("TShift", "sh_multi", 'w.Range("A2,A4:A5,A7").EntireRow.Delete', GRID, *CELLS, 'Application.Union(w.Rows(6), w.Rows(2)).Delete', GRID, *CELLS, 'w.Range("A2,C3").Delete', GRID, *CELLS, 'w.Range("A2,C3").Delete -4159', GRID, *CELLS, 'E: w.Range("A2:B3,B3:C4").Delete', GRID, 'E: w.Range("A2:B3,B3:C4").EntireRow.Delete', GRID, *CELLS, 'E: w.Range("A2,A4:A5").EntireRow.Insert', GRID, *CELLS, 'E: w.Range("A2,A4").Insert', GRID, *CELLS, 'E: w.Range("B2,D2").EntireColumn.Delete', GRID)
+TR("TShift", "sh_multi2", 'E: w.Range("A2:A3,B2:B3").Delete -4162', GRID, *CELLS, 'E: w.Range("A2,A4,A2").EntireRow.Delete', GRID, *CELLS, 'E: w.Range("A2,B4:C5,D1").Delete', GRID, *CELLS, 'E: w.Range("A5,A2").Insert -4121', GRID, *CELLS, 'E: w.Range("A2:B2,D2").Insert -4161', GRID, *CELLS, 'E: w.Range("B:B,D:D").Insert', GRID)
+TR("TShift", "sh_sel", 'w.Activate', 'w.Range("C5").Select', 'w.Rows(3).Delete', 'S: Selection.Address & ActiveCell.Address', 'w.Rows(5).Delete', 'S: Selection.Address', 'w.Rows(2).Insert', 'S: Selection.Address', 'w.Range("B2:D6").Select', 'w.Range("C4").Activate', 'w.Rows(4).Delete', 'S: Selection.Address & ActiveCell.Address', 'w.Rows(3).Insert', 'S: Selection.Address & ActiveCell.Address', 'w.Columns(3).Delete', 'S: Selection.Address & ActiveCell.Address', 'w.Rows(4).Select', 'Selection.Delete', 'S: Selection.Address & ActiveCell.Address', 'Selection.Insert', 'S: Selection.Address & ActiveCell.Address', 'w.Range("C5").Select', 'Selection.Delete -4159', 'S: Selection.Address & ActiveCell.Address', 'Selection.EntireRow.Insert', 'S: Selection.Address & ActiveCell.Address')
+TR("TShift", "sh_used1", USED, 'w.Rows("5:8").Delete', LAST, USED, LAST, 'w.Rows(2).Insert', LAST, USED, 'w.Columns(1).Insert', USED, 'w.Range("A1").Insert -4121', USED, 'w.Rows(12).Insert', USED, 'w.Range("K12").NumberFormat = "0.00"', USED, 'w.Rows(5).Insert', USED, 'w.Rows(13).Delete', USED, own=True)
+TR("TShift", "sh_used2", 'w.Range("A5:F8").Delete -4162', LAST, USED, 'w.Range("E1:F4").Delete -4159', LAST, USED, 'w.Columns(1).Delete', LAST, USED, 'w.Rows(1).Insert', LAST, USED, 'w.Rows(1).Insert', USED, 'w.Rows("1:2").Delete', USED, 'w.Cells.Delete', USED, LAST, own=True)
+TR("TShift", "sh_edge3", 'w.Columns(3).NumberFormat = "0.0"', 'E: w.Rows(1).Insert', 'E: w.Range("C5").Insert -4121', 'E: w.Range("A5:F5").Insert -4121', own=True)
+TR("TShift", "sh_edge4", 'w.Range("C1048576").Formula = "=1"', 'E: w.Rows("2:3").Insert', 'w.Range("C1048576").Value = ""', 'E: w.Rows("2:3").Insert', 'w.Range("C1048576").Value = Chr(39)', 'E: w.Rows("2:3").Insert', 'w.Range("C1048576").ClearContents', 'E: w.Rows("2:3").Insert', 'w.Range("C1048575").Value = 1', 'E: w.Rows("2:3").Insert', 'E: w.Rows("2").Insert', 'S: w.Range("C1048576").Value', own=True)
+TR("TShift", "sh_prot1", 'w.Protect "x"', 'E: w.Rows(3).Delete', 'E: w.Rows(3).Insert', 'E: w.Range("A3").Delete', 'E: w.Columns(3).Insert', 'w.Unprotect "x"', 'w.Protect "x", UserInterfaceOnly:=True', 'E: w.Rows(3).Delete', 'E: w.Rows(3).Insert', 'E: w.Range("A3").Delete', 'w.Unprotect "x"', 'w.Protect "x", AllowDeletingRows:=True, AllowInsertingRows:=True', 'E: w.Rows(3).Delete', 'E: w.Rows(3).Insert', 'E: w.Range("A3").Insert', 'E: w.Columns(3).Delete', 'w.Unprotect "x"', 'w.Rows(4).Locked = False', 'w.Protect "x", AllowDeletingRows:=True, AllowInsertingRows:=True', 'E: w.Rows(4).Delete', 'E: w.Rows("4:5").Delete', 'S: w.Range("A3").Locked', 'w.Unprotect "x"', own=True)
+TR("TShift", "sh_prot2", 'w.Columns(2).Locked = False', 'w.Protect "x", AllowDeletingColumns:=True, AllowInsertingColumns:=True', 'E: w.Columns(2).Insert', 'E: w.Columns(3).Delete', 'E: w.Columns(4).Delete', 'E: w.Rows(3).Delete', 'E: w.Rows(3).Insert', 'E: w.Range("B2").Insert', 'S: w.Columns(3).Locked & w.Columns(2).Locked', 'w.Unprotect "x"', GRID, own=True)
+# What follows: formulas, here and on another sheet; loops; several areas; protection
+TR("TShift2", "sh_val", 'w.Range("H1:H8").Formula = "=ROW()"', 'w.Range("I1:I8").Formula = "=ROW(H1)*10"', 'w.Range("J1").Formula = "=SUM(H1:H8)"', 'w.Range("J2").Formula = "=INDIRECT(""A5"")"', 'w.Range("J3").Formula = "=COUNTA(A1:A8)&ROWS(A2:A6)"', 'w.Range("J5").Formula = "=A6&A7"', 'w.Rows(4).Delete', 'S: Marks(w.Range("H1:J8"))', 'S: Frms(w.Range("H3:J4"))', 'w.Rows(6).Delete', 'S: Marks(w.Range("H1:J8"))', 'S: Frms(w.Range("J1:J4"))', 'w.Rows(3).Insert', 'S: Marks(w.Range("H1:J8"))', 'S: Frms(w.Range("J1:J5"))', 'w.Columns(1).Insert', 'S: Marks(w.Range("I1:K4"))', 'w.Columns(2).Delete', 'S: Marks(w.Range("H1:J8"))')
+TR("TShift2", "sh_man", 'w.Range("H1:H8").Formula = "=ROW()"', 'w.Range("I1").Formula = "=SUM(H1:H8)"', 'w.Range("I2").Formula = "=COUNTA(A1:A8)"', 'Application.Calculation = -4135', 'w.Rows(4).Delete', 'S: Marks(w.Range("H1:I8"))', 'S: Frms(w.Range("I1:I2"))', 'w.Rows(5).Delete', 'S: Marks(w.Range("H1:I8"))', 'w.Range("A2").Delete -4162', 'S: Marks(w.Range("H1:I8"))', 'w.Rows(4).Insert', 'S: Marks(w.Range("H1:I8"))', 'w.Calculate', 'S: Marks(w.Range("H1:I8"))', 'Application.Calculation = -4105', 'S: Marks(w.Range("H1:I8"))')
+TR("TShift2", "sh_other", 'm.Range("A1").Formula = "=%S!A5"', 'm.Range("A2").Formula = "=SUM(%S!A2:A6)"', 'm.Range("A3").Formula = "=%S!A5&%S!$B$6&A1"', 'm.Range("A4").Formula = "=COUNTA(%S!A:A)"', 'm.Range("A5").Formula = "=COUNTA(%S!3:4)"', 'w.Rows(5).Delete', 'S: Frms(m.Range("A1:A5"))', 'S: Marks(m.Range("A1:A5"))', 'w.Rows(4).Insert', 'S: Frms(m.Range("A1:A5"))', 'S: Marks(m.Range("A1:A5"))', 'w.Range("A2:A8").Delete -4159', 'S: Frms(m.Range("A1:A5"))', 'S: Marks(m.Range("A1:A5"))', 'w.Range("H5").FormulaR1C1 = "=R[-2]C[-7]&R1C1"', 'w.Rows(4).Delete', 'S: w.Range("H4").FormulaR1C1', 'w.Rows(3).Delete', 'S: w.Range("H3").FormulaR1C1 & w.Range("H3").Formula')
+TR("TShift2", "sh_first", 'w.Columns(3).NumberFormat = "0.0"', 'w.Rows(5).NumberFormat = "0%"', 'w.Rows(1).Insert', 'S: w.Range("C1").NumberFormat & w.Range("B1").NumberFormat', 'w.Range("C1").NumberFormat = "@"', 'w.Range("C1").Insert -4121', 'S: w.Range("C1").NumberFormat & w.Range("C2").NumberFormat', 'w.Columns(1).Insert', 'S: w.Range("A6").NumberFormat & w.Range("A5").NumberFormat', 'w.Range("A6").NumberFormat = "@"', 'w.Range("A6").Insert -4161', 'S: w.Range("A6").NumberFormat & w.Range("B6").NumberFormat', 'w.Range("D4:D9").Delete -4162', 'S: Fmts(w.Range("D1:D9"))', 'w.Rows(7).Insert', 'S: w.Rows(7).NumberFormat', 'w.Range("B7").NumberFormat = "@"', 'w.Rows(8).Insert', 'S: w.Range("A8").NumberFormat & w.Range("B8").NumberFormat & w.Range("XFD8").NumberFormat', own=True)
+TR("TShift2", "sh_mixed", 'E: w.Range("A2:A3,C2").Delete', GRID, *CELLS, 'E: w.Range("C2,A2:A3").Delete', GRID, *CELLS, 'E: w.Range("A2:A3,C2").Insert', GRID, *CELLS, 'E: w.Range("C2,A2:A3").Insert', GRID, *CELLS, 'E: w.Range("A2:B3,B3:C4").Insert', 'E: w.Range("A2,A2").Insert', 'E: w.Range("A2,A3").EntireRow.Insert', GRID)
+TR("TShift2", "sh_mixed2", 'E: w.Range("2:2,B:B").Delete', GRID, *CELLS, 'E: w.Range("2:2,B4").Delete', GRID, *CELLS, 'E: w.Range("A2,A3").EntireRow.Delete', GRID, *CELLS, 'E: w.Range("A2,C2").EntireRow.Delete', GRID, *CELLS, 'E: w.Range("A3:A8").SpecialCells(4).EntireRow.Delete', 'w.Range("A3,A5,B6").ClearContents', 'E: w.Range("A2:A8").SpecialCells(4).EntireRow.Delete', GRID)
+TR("TShift2", "sh_each2", 'For Each r In w.Range("A1:C2")', 's = s & r.Value & ","', 'If r.Value = "B1" Then r.EntireColumn.Delete', 'Next', 'S: s', GRID, *CELLS, 's = ""', 'For Each r In w.Range("A1:A3,B5:B7")', 's = s & r.Value & ","', 'If r.Value = "A2" Then r.EntireRow.Delete', 'Next', 'S: s', *CELLS, 's = ""', 'For Each r In w.Range("A2:A4")', 's = s & r.Value & ","', 'r.EntireRow.Delete', 'Next', 'S: s', GRID2, *CELLS, 's = ""', 'For Each r In w.Range("A1:A20")', 's = s & r.Row & ","', 'If IsEmpty(r.Value) Then Exit For', 'If r.Row Mod 2 = 0 Then r.Delete', 'Next', 'S: s', GRID2, 'With w.Rows(3)', '.Delete', 'E: s = .Address', 'End With', 'With w.Range("A3")', '.EntireRow.Insert', 'S: .Address', 'End With')
+TR("TShift2", "sh_spill1", 'w.Range("H2").Formula2 = "=A2:A5"', 'S: Marks(w.Range("H1:H9"))', 'E: w.Rows(3).Delete', 'S: Marks(w.Range("H1:H9"))', 'E: w.Rows(3).Insert', 'S: Marks(w.Range("H1:H9")) & w.Range("H2").Formula2', 'E: w.Range("H3").Insert -4121', 'S: Marks(w.Range("H1:H9"))', 'E: w.Range("H4").Delete -4162', 'S: Marks(w.Range("H1:H9"))', 'E: w.Rows(2).Delete', 'S: Marks(w.Range("H1:H9"))')
+TR("TShift2", "sh_prot", 'w.Protect "x", AllowDeletingRows:=True, AllowInsertingRows:=True', 'E: w.Rows(3).Delete', 'E: w.Rows(3).Insert', 'E: w.Range("A3").Insert', 'E: w.Range("A3").Delete', 'E: w.Columns(3).Delete', 'E: w.Columns(3).Insert', 'w.Unprotect "x"', 'w.Rows(4).Locked = False', 'w.Protect "x", AllowDeletingRows:=True, AllowInsertingRows:=True', 'E: w.Rows("4:5").Delete', 'E: w.Rows(4).Delete', 'E: w.Rows(4).Insert', 'S: w.Range("A4").Locked', GRID2, own=True)
+TR("TShift2", "sh_prot2_5", 'w.Range("A4:F4").Locked = False', 'w.Protect "x", AllowDeletingRows:=True', 'E: w.Rows(4).Delete', 'E: w.Rows(4).Insert', 'E: w.Rows(12).Delete', 'w.Unprotect "x"', 'w.Cells.Locked = False', 'w.Protect "x"', 'E: w.Range("A3").Delete', 'E: w.Range("A3").Insert', 'E: w.Rows(3).Delete', 'E: w.Rows(3).Insert', GRID2, own=True)
+TR("TShift2", "sh_cells", 'E: w.Cells.Insert', 'S: w.Range("A1").Value', 'Set r = w.Range("C3")', 'E: w.Cells.Delete', 'S: w.UsedRange.Address & w.Range("A1").Value', 'E: s = r.Address', *CELLS, 'E: w.UsedRange.Delete', GRID, *CELLS, 'E: w.UsedRange.EntireRow.Delete', GRID)
+# While a filter hides rows, and where the filter's range ends
+TR("TShift3", "sh_fi_rows", FHIDE, 'E: w.Rows("3:5").Delete', GRID2, FSEE, 'E: w.Rows(3).Insert', GRID2, FSEE, 'E: w.Rows(5).Delete', GRID2, FSEE, 'w.AutoFilterMode = False', GRID2, 'S: Vis(w)', own=True)
+TR("TShift3", "sh_fi_cells", FHIDE, 'E: w.Range("A3:C5").Delete -4162', GRID2, FSEE, 'E: w.Range("A3:C3").Insert -4121', GRID2, FSEE, 'E: w.Range("A3").Delete -4162', GRID2, FSEE, 'E: w.Range("E3").Delete -4162', 'E: w.Range("A3:F3").Insert -4121', 'w.AutoFilterMode = False', GRID)
+TR("TShift3", "sh_fi_vis", FHIDE, 'E: w.Range("A2:C8").SpecialCells(12).EntireRow.Delete', FSEE, GRID2, 'w.AutoFilterMode = False', GRID2, 'S: Vis(w)', own=True)
+TR("TShift3", "sh_fi_vis2", FHIDE, 'E: w.Range("A2:C8").EntireRow.Delete', FSEE, GRID2, 'w.AutoFilterMode = False', GRID2, 'S: Vis(w)', own=True)
+TR("TShift3", "sh_fi_vis3", 'w.Range("A1:C8").AutoFilter 1, "=A4", 2, "=A6"', FSEE, 'E: w.Range("A1:C8").Offset(1).SpecialCells(12).EntireRow.Delete', FSEE, 'w.ShowAllData', GRID2, FSEE, own=True)
+TR("TShift3", "sh_fi_hid", FHIDE, 'E: w.Rows(4).Delete', GRID2, FSEE, 'E: w.Rows(6).Insert', GRID2, FSEE, 'E: w.Range("A5").EntireRow.Delete', GRID2, FSEE, 'E: w.Rows("4:6").Insert', GRID2, FSEE)
+TR("TShift3", "sh_fi_head", FHIDE, 'E: w.Rows(1).Delete', 'S: w.AutoFilterMode & Vis(w)', GRID2)
+TR("TShift3", "sh_fi_head2", 'w.Range("A1:C8").AutoFilter', 'E: w.Rows(1).Insert', FSEE, 'E: w.Rows(4).Delete', FSEE, 'E: w.Rows(9).Insert', FSEE, 'E: w.Rows(8).Insert', FSEE, 'E: w.Range("A3:C3").Delete -4162', FSEE, 'E: w.Rows(2).Delete', 'S: w.AutoFilterMode & Vis(w)', GRID)
+TR("TShift3", "sh_fi_cols", FHIDE, 'E: w.Columns(1).Insert', FSEE, 'E: w.Columns(3).Delete', FSEE, 'E: w.Columns(3).Insert', FSEE, 'E: w.Columns(2).Delete', 'S: w.AutoFilterMode & w.FilterMode & Vis(w)', 'S: w.AutoFilter.Range.Address')
+TR("TShift3", "sh_fi_man", 'w.Range("A1:C8").AutoFilter', 'w.Rows(4).Hidden = True', 'E: w.Rows("3:5").Delete', GRID2, 'S: Vis(w)', 'w.Rows(4).Hidden = True', 'w.AutoFilterMode = False', 'E: w.Rows("3:5").Delete', GRID2, 'S: Vis(w)')
+TR("TShift3", "sh_fi_loop", FHIDE, 'For i = 8 To 2 Step -1', 'If w.Rows(i).Hidden Then w.Rows(i).Delete', 'Next', GRID2, FSEE, 'w.ShowAllData', FSEE)
+TR("TShift3", "sh_fi_loop2", FHIDE, 'For i = 8 To 2 Step -1', 'If Not w.Rows(i).Hidden Then w.Rows(i).Delete', 'Next', GRID2, FSEE, 'w.ShowAllData', GRID2, FSEE)
+TR("TShift3", "sh_fi_out", FHIDE, 'E: w.Rows(10).Delete', 'E: w.Rows("7:12").Delete', GRID2, FSEE, 'E: w.Rows(12).Insert', 'E: w.Columns(6).Delete', 'E: w.Range("E2:F2").Delete -4162', GRID)
+TR("TShift3", "sh_fr_cell", FPART, 'E: w.Range("B3:C3").Delete -4162', FAT, 'E: w.Range("A3:F4").Insert -4121', FAT, 'E: w.Range("B2:C2").Insert -4121', FAT, 'E: w.Range("A1:F1").Delete -4162', FAT, 'E: w.Range("A2:A20").Insert -4161', FAT, 'E: w.Range("A1:A20").Delete -4159', FAT, 'E: w.Range("B2:C2").Delete -4162', 'S: w.AutoFilterMode')
+TR("TShift3", "sh_fr_cell2", FPART, 'E: w.Range("A1:A8").Insert -4161', FAT, 'E: w.Range("A8:F8").Insert -4121', FAT, 'E: w.Range("C3").Insert -4121', FAT, 'E: w.Range("E3").Delete -4162', FAT, 'E: w.Range("A1:F20").Delete -4162', 'S: w.AutoFilterMode', GRID)
+TR("TShift3", "sh_fm_left", FHIDE, 'E: w.Range("E3").Delete -4159', GRID, 'E: w.Range("E3").Insert -4161', GRID, 'E: w.Range("E3").Insert -4121', 'E: w.Range("E12").Insert -4121', 'E: w.Range("E12").Delete -4162', GRID, 'E: w.Range("B3").Delete', 'w.AutoFilterMode = False', GRID)
+TR("TShift3", "sh_fm_left2", FHIDE, 'E: w.Range("B3").Delete -4159', 'E: w.Range("B3").Insert -4161', 'w.Range("H12").Value = 1', 'w.Range("H13").Value = 2', 'w.Range("G12").Value = 3', 'E: w.Range("H12").Delete', 'w.AutoFilterMode = False', 'S: Marks(w.Range("G11:H13"))', GRID)
+TR("TShift3", "sh_fm_multi", FHIDE, 'E: w.Range("A3,A5").EntireRow.Delete', GRID2, 'S: Vis(w)', 'E: w.Range("A2:A4,A6").EntireRow.Delete', GRID2, 'S: Vis(w)', 'E: w.Columns("D:E").Delete', 'E: w.Range("A2:C3").Rows(1).Delete', GRID2, 'w.AutoFilterMode = False', GRID)
+TR("TShift3", "sh_fm_multi2", FHIDE, 'E: w.Range("A3:A5,A7:A8").EntireRow.Delete', GRID2, 'S: Vis(w) & w.AutoFilter.Range.Address', 'E: w.Range("A2,A3").EntireRow.Insert', GRID2, 'S: Vis(w) & w.AutoFilter.Range.Address')
+TR("TShift3", "sh_ext", 'w.Range("B2:C5").AutoFilter', FAT, 'w.Range("H1").Value = 1', FAT, 'w.Rows(20).Insert', FAT, 'w.Range("B9").Value = 1', FAT, 'w.Range("D10").Value = 1', FAT, 'w.Rows(30).Delete', FAT, 'w.Range("B2:C5").AutoFilter 1, "B4"', FAT, 'S: Vis(w)', 'w.Range("C10").Value = 1', FAT, 'w.Rows(30).Delete', FAT, 'S: Vis(w)', 'w.Range("B12").Value = 1', 'w.Rows(11).Delete', FAT, own=True)
+TR("TShift3", "sh_ext2", 'w.Range("A1:C5").AutoFilter 1, "A4"', FAT, 'S: Vis(w)', 'w.Rows(3).Delete', FAT, 'S: Vis(w)', 'w.Range("A1:C5").AutoFilter 1, "A6"', FAT, 'S: Vis(w)')
+TR("TShift3", "sh_ext3", 'w.Rows(7).ClearContents', 'w.Range("A1:C4").AutoFilter', 'w.Rows(3).Insert', FAT, 'w.Rows(8).Delete', FAT, 'w.Rows(3).Delete', FAT, 'w.Rows(4).Insert', FAT, 'w.Columns(2).Insert', FAT)
+TR("TShift3", "sh_crit", 'w.Range("A1:C8").AutoFilter 1, "<>A4"', 'w.Range("A1:C8").AutoFilter 2, "<>B6"', 'S: Vis(w)', 'w.Columns(1).Delete', 'S: Vis(w) & w.FilterMode & w.AutoFilter.Range.Address', 'w.Columns(1).Insert', 'S: Vis(w) & w.FilterMode & w.AutoFilter.Range.Address', 'w.Columns(3).Delete', 'S: Vis(w) & w.FilterMode & w.AutoFilter.Range.Address', 'w.Columns(2).Delete', 'S: w.AutoFilterMode & Vis(w)')
+TR("TShift3", "sh_multi_5", FHIDE, 'E: w.Range("A2,A7").EntireRow.Insert', 'E: w.Range("A2,A12").EntireRow.Insert', 'E: w.Range("A20,A22").EntireRow.Insert', 'E: w.Range("F1,H1").EntireColumn.Insert', 'E: w.Range("F1,H1").EntireColumn.Delete', 'E: w.Range("A2:A3").EntireRow.Insert', 'S: Vis(w)', GRID2, 'E: w.Cells.Delete', 'S: w.AutoFilterMode & Vis(w)')
+TR("TShift3", "sh_man_5", FHIDE, 'w.Rows(3).Hidden = True', 'S: Vis(w)', 'E: w.Rows("2:5").Delete', GRID2, 'S: Vis(w)', 'w.Rows(12).Hidden = True', 'w.Range("A11:A13").Value = "z"', 'E: w.Rows("11:13").Delete', 'S: Marks(w.Range("A9:A14"))', 'S: Vis(w)')
+TR("TShift3", "sh_areas", FHIDE, 'E: w.Range("A3,A4").EntireRow.Delete', GRID2, 'S: Vis(w)')
+TR("TShift3", "sh_areas2", FHIDE, 'E: w.Range("A4,A6").EntireRow.Delete', GRID2, 'S: Vis(w)')
+TR("TShift3", "sh_areas3", FHIDE, 'E: w.Range("A3:B3,C5").Delete', GRID, 'S: Vis(w)', 'E: w.Range("A2:B2,E2").Delete -4162', GRID)
+TR("TShift3", "sh_low1", 'w.Range("A1:C4").AutoFilter', FAT, 'w.Range("A1:C4").AutoFilter 1, ">3"', FAT, *SEEN, 'w.Range("A5:C6").ClearContents', FAT, *SEEN, 'w.Range("A5:C8").Value = 9', FAT, *SEEN, 'w.Range("A1:C4").AutoFilter 1, "<4"', FAT, *SEEN, 'w.Range("A5:C8").ClearContents', FAT, 'w.ShowAllData', FAT, *SEEN, fill=RISING, own=True)
+TR("TShift3", "sh_low2", 'w.Range("A1:C4").AutoFilter 1, "2"', FAT, 'w.Range("A5:C6").ClearContents', FAT, 'w.AutoFilterMode = False', *SEEN, fill=RISING, own=True)
+# Where the last cell is afterwards
+TR("TShift4", "sh_lc1", 'w.Rows("5:8").Delete', 'w.Rows(2).Insert', LAST, 'w.Rows(2).Insert', LAST, 'w.Rows(2).Delete', LAST, 'w.Columns(2).Insert', LAST, USED, LAST, fill=ONES, own=True)
+TR("TShift4", "sh_lc2", 'w.Range("A7:F8").ClearContents', 'w.Rows(2).Insert', LAST, 'w.Rows(2).Delete', LAST, USE, 'w.Range("F1:F8").ClearContents', 'w.Columns(2).Insert', LAST, 'w.Columns(2).Delete', LAST, USED, fill=ONES, own=True)
+TR("TShift4", "sh_lc3", 'w.Range("A7:F8").ClearContents', 'w.Range("B2").Insert -4121', LAST, USE, 'w.Range("B9").ClearContents', 'w.Range("A1:F1").Insert -4121', LAST, 'w.Rows(20).Insert', LAST, 'w.Rows(3).Delete', LAST, 'w.Range("H12").Value = 1', LAST, 'w.Rows(12).Delete', LAST, USED, fill=ONES, own=True)
+TR("TShift4", "sh_lc4", 'w.Rows(8).Delete', LAST, 'w.Rows(7).Delete', LAST, 'w.Rows(1).Delete', LAST, 'w.Range("H9").Value = 1', 'w.Rows(9).ClearContents', LAST, 'w.Rows(2).Delete', LAST, 'w.Rows(2).Insert', LAST, 'w.Range("A1").Value = 2', LAST, 'w.Columns(8).Delete', LAST, 'w.Columns(9).Insert', LAST, fill=ONES, own=True)
+TR("TShift4", "sh_lc5", 'w.Columns("E:F").Delete', LAST, 'w.Rows(2).Insert', LAST, USED, 'w.Rows("8:9").Delete', LAST, 'w.Range("A1").Insert -4121', LAST, USED, fill=ONES, own=True)
+TR("TShift4", "sh_a", USE, 'w.Range("B1").Insert -4121', LAST, USE, 'w.Range("H1").Insert -4121', LAST, USE, 'w.Range("A5").Insert -4161', LAST, USE, 'w.Range("A12").Insert -4161', LAST, USE, 'w.Range("B5").Insert -4161', LAST, USE, 'w.Range("G1").Insert -4161', LAST, USE, 'w.Range("H1").Insert -4161', LAST, fill=LSHAPE, own=True)
+# Which way they close up when the macro does not say: from below, unless nothing is there and something is beside them
+def TW(name, *cases):
+    TR("TShift4", name, *[x for setup, act in cases for x in ("w.Cells.Clear", *setup, 'Set dn = w.Range("C20")', 'Set sd = w.Range("K5")', f"w.{act}", 'S: dn.Address(False, False) & " " & sd.Address(False, False)')], fill=(), own=True)
+def ones(*cells): return [f'w.Range("{a}").Value = 1' for a in cells]
+def shown_as(*cells): return [f'w.Range("{a}").NumberFormat = "0.00"' for a in cells]
+CELL1, TALL2, WIDE2 = 'Range("C5")', 'Range("C5:C6")', 'Range("C5:D5")'
+TW("sh_way_none", *[(ones(*c), f"{a}.{k}") for c, a, k in (((), CELL1, "Delete"), ((), CELL1, "Insert"), ((), TALL2, "Delete"), ((), TALL2, "Insert"), ((), WIDE2, "Delete"), ((), WIDE2, "Insert"), (("C5",), CELL1, "Delete"),
+   (("C5",), TALL2, "Delete"), (("C5",), TALL2, "Insert"), (("A1:B9",), CELL1, "Delete"), (("A1:B9",), TALL2, "Delete"), (("C9",), TALL2, "Insert"), (("C9",), TALL2, "Delete"))])
+TW("sh_way_fmt", (shown_as("F5"), CELL1 + ".Delete"), (shown_as("F5"), CELL1 + ".Insert"), (shown_as("C9"), TALL2 + ".Delete"), (shown_as("C9"), TALL2 + ".Insert"), (shown_as("F5") + ones("C9"), TALL2 + ".Delete"),
+   (shown_as("C9") + ones("F5"), CELL1 + ".Delete"), (shown_as("C9") + ones("F5"), CELL1 + ".Insert"), (['w.Rows(5).NumberFormat = "0.00"'], CELL1 + ".Delete"), (['w.Columns(3).NumberFormat = "0.00"'], TALL2 + ".Delete"))
+TW("sh_way_kind", (['w.Range("F5").Formula = "="""""'], CELL1 + ".Delete"), (['w.Range("F5").Value = Chr(39)'], CELL1 + ".Delete"), (['w.Range("F5").Value = ""'], CELL1 + ".Delete"), (ones("C300"), TALL2 + ".Delete"), (ones("ZZ5"), CELL1 + ".Delete"),
+   (ones("F6"), TALL2 + ".Delete"), (ones("D9"), 'Range("C5:D7").Delete'), (ones("F5", "C9"), CELL1 + ".Delete"), (ones("F5", "C9"), TALL2 + ".Delete"))
+TW("sh_way_areas", *[(ones(*c), f"Range({q(a)}).{k}") for c, a, k in ((("F5",), "C5,C8", "Delete"), (("F8",), "C5,C8", "Delete"), (("F5", "C9"), "C5,H8", "Delete"), (("F5", "H9"), "C5,H8", "Delete"), (("C9",), "C5:C6,H8", "Delete"),
+   (("F5", "C9"), "C5:C6,H8", "Delete"), (("H9",), "C5:C6,H8", "Delete"), (("F5",), "C5,H8", "Insert"), (("C9",), "C5:C6,H8", "Insert"), (("J8",), "C5,H8", "Insert"))])
+TW("sh_way_areas2", *[(ones(*c), f"Range({q(a)}).Delete") for c, a in ((("J8",), "H8,C5"), (("F5",), "H8,C5"), (("F5", "H9"), "H8,C5"), (("F5", "C9"), "H8,C5"), (("F5", "C9"), "H8:H9,C5"), (("J8", "H12", "F5"), "H8:H9,C5"), (("J8", "H12", "C9"), "H8,C5:C6"), (("J8", "C9"), "H8,C5:C6"))])
+for n, areas in enumerate([["B2", "B2:B3", "B2:C2", "B2:C3", "B2:C4", "B2:D3", "B2:E3"], ["B2:B5", "B2:E2", "B2:D4", "B2:C5", "B2:E4", "B2:F3", "B2:C6"]], 1):
+    TR("TShift4", f"sh_shape{n}", *[x for a in areas for x in (*CELLS, f'w.Range("{a}").Delete', 'S: Marks(w.Range("B2:C2"))', *CELLS, f'w.Range("{a}").Insert', GRID)])
+# The whole sheet: its columns keep their formats, and are shown again
+for n, act in enumerate(("w.Cells.Delete", "w.Cells.Delete -4159", 'w.Columns("A:XFD").Delete', "w.UsedRange.EntireRow.Delete", "w.UsedRange.Delete"), 1):
+    TR("TShift4", f"sh_all{n}", 'w.Columns(2).NumberFormat = "0.00"', 'w.Rows(5).NumberFormat = "0.0"', 'w.Range("F7").NumberFormat = "0%"', "w.Rows(3).Hidden = True", act,
+       'S: w.Range("B1").NumberFormat & " " & w.Range("B5").NumberFormat & " " & w.Range("A5").NumberFormat & " " & w.Range("F7").NumberFormat & " " & w.Range("XFD5").NumberFormat',
+       "S: w.Rows(3).Hidden", USED, LAST, "N: Application.WorksheetFunction.CountA(w.Cells)", fill=ONES[:1], own=True)
+TR("TShift4", "sh_hidden", "w.Columns(3).Hidden = True", "w.Columns(5).Hidden = True", 'w.Rows("1:8").Delete', "S: w.Columns(3).Hidden & w.Columns(5).Hidden", 'w.Columns("A:F").Delete', "S: w.Columns(3).Hidden & w.Columns(5).Hidden",
+   "w.Columns(3).Hidden = True", 'w.Range("A1:XFD8").Delete -4162', "S: w.Columns(3).Hidden", 'w.Range("A1:C1048576").Delete -4159', "S: w.Columns(3).Hidden", "w.Columns(3).Hidden = True", 'w.Columns("B:XFD").Delete', "S: w.Columns(3).Hidden",
+   "w.Columns(3).Hidden = True", "w.Columns(4).Insert", "S: w.Columns(3).Hidden & w.Columns(4).Hidden & w.Columns(5).Hidden", "w.Cells.Delete", "S: w.Columns(3).Hidden")
+# Names of the workbook, on a sheet of their own (NAMES)
+NAMES += [("shCell", "ShiftN!$B$5", False), ("shRng", "ShiftN!$A$2:$A$6", False), ("shSum", "SUM(ShiftN!$A$2:$A$6)+1", False)]
+def refers(*names): return [f'S: ThisWorkbook.Names("{n}").RefersTo' for n in names]
+T("TShift2", "sh_names", "Dim w As Object, s As String", f'Set w = {W("ShiftN")}', *CELLS[1:], 'w.Range("H1").Formula = "=shCell"', "w.Rows(3).Delete", *refers("shCell", "shRng", "shSum"), 'S: w.Range("H1").Value & w.Range("shRng").Address',
+  "w.Rows(4).Delete", *refers("shCell", "shRng"), 'S: w.Range("H1").Text', "w.Rows(2).Insert", *refers("shRng"), 'E: s = w.Range("shCell").Address', "w.Columns(1).Delete", *refers("shRng", "shSum"))
+# Columns.Hidden and Rows.Hidden of the whole sheet
+for n, (act, back) in enumerate((("w.Columns.Hidden = False", "w.Rows.Hidden = False"), ("w.Cells.EntireColumn.Hidden = False", "w.Cells.EntireRow.Hidden = False")), 1):
+    TR("TShift4", f"sh_show{n}", "w.Columns(3).Hidden = True", "w.Rows(4).Hidden = True", f"E: {act}", "S: w.Columns(3).Hidden & w.Rows(4).Hidden", "w.Columns(3).Hidden = True", f"E: {back}", "S: w.Columns(3).Hidden & w.Rows(4).Hidden", fill=ONES[:1], own=True)
+# A column with a width of its own, once hidden, is in use, shown again or not; Clear takes whole formats with it
+UR, LC = "S: w.UsedRange.Address", "S: w.Cells.SpecialCells(11).Address"
+def TH(name, *lines, module="TShift4"):
+    SHEETS.append((f"ShiftH{sum(s[0].startswith('ShiftH') for s in SHEETS) + 1}", [10] * 6, []))
+    T(module, name, "Dim w As Object", f"Set w = {W(SHEETS[-1][0])}", *lines)
+TH("sh_hid1", 'w.Range("A1:B2").Value = 1', "w.Columns(6).Hidden = True", UR, LC, 'w.Range("A1:B2").ClearContents', UR, LC, "w.Columns(6).Hidden = False", UR, 'w.Range("A1").Value = 1', UR, "w.Columns(6).Hidden = True", UR, 'w.Range("A1").Delete', UR)
+TH("sh_hid2", "w.Columns(4).Hidden = True", UR, LC, "w.Rows(3).Hidden = True", UR, LC, 'w.Range("A1").Value = 1', UR, 'w.Range("A1").ClearContents', UR, "w.Columns(4).Hidden = False", UR, "w.Rows(3).Hidden = False", UR)
+TH("sh_hid3", 'w.Columns(2).NumberFormat = "0.0"', UR, "w.Columns(4).Hidden = True", UR, 'w.Range("B7").Value = 1', UR, 'w.Range("B7").ClearContents', UR, 'w.Rows(9).NumberFormat = "0.0"', UR, "w.Columns(4).Hidden = False", UR)
+TH("sh_hid4", 'w.Range("A1:F8").Value = 1', "w.Columns(4).Hidden = True", "w.Columns(9).Hidden = True", UR, "w.Cells.ClearContents", UR, "w.Cells.Clear", UR, "w.Cells.Delete", UR, 'w.Range("A1").Value = 1', UR, "w.Rows(1).Delete", UR, 'w.Columns("A:C").Delete', UR)
+TH("sh_hid5", 'w.Range("A1:F8").Value = 1', "w.Columns(3).Hidden = True", "w.Columns(5).Hidden = True", 'w.Rows("1:8").Delete', UR, 'w.Range("A1:F8").Value = 1', 'w.Columns("A:F").Delete', "S: w.Columns(3).Hidden & w.Columns(5).Hidden", UR)
+TH("sh_hid6", 'w.Range("A1:B2").Value = 1', 'w.Columns("D:XFD").Hidden = True', UR, LC, 'w.Columns("D:XFD").Hidden = False', UR)
+for n, act in enumerate(("w.Cells.Clear", "w.UsedRange.EntireRow.Delete", "w.UsedRange.Delete", "w.UsedRange.Clear"), 1):
+    TH(f"sh_clear{n}", 'w.Range("A1:F8").Value = 1', 'w.Columns(2).NumberFormat = "0.00"', 'w.Rows(5).NumberFormat = "0.0"', 'w.Range("F7").NumberFormat = "0%"', UR, act, UR, LC, 'S: w.Range("B1").NumberFormat & " " & w.Range("A5").NumberFormat & " " & w.Range("F7").NumberFormat')
+# What is in use once formats are given, taken back, copied, moved or cleared, columns hidden, cells merged: Excel
+# compares a cell's whole format, whether General or a lock was given to it included, with its row's or column's
+def TU(name, *lines, fill=True, module="TUsed"):
+    SHEETS.append((f"Used{sum(s[0].startswith('Used') for s in SHEETS) + 1}", [10] * 6, []))
+    T(module, name, "Dim w As Object", f"Set w = {W(SHEETS[-1][0])}", *(['w.Range("A1:C3").Value = 1'] if fill else []), *lines)
+TU("us_ins", 'w.Range("A1").Value = 1', 'w.Columns(4).Hidden = True', UR, 'w.Columns(2).Insert', UR, 'w.Columns(9).Insert', UR, 'w.Columns(5).Insert', UR, 'w.Columns(5).Insert CopyOrigin:=1', UR, fill=False)
+TU("us_del", 'w.Range("A1").Value = 1', 'w.Columns(5).Hidden = True', UR, 'w.Columns(2).Delete', UR, 'w.Columns(2).Delete', UR, 'w.Columns(9).Delete', UR, 'w.Columns("A:J").Delete', UR, fill=False)
+TU("us_two", 'w.Range("A1").Value = 1', 'w.Columns("D:E").Hidden = True', UR, LC, 'w.Columns(5).Hidden = False', UR, LC, fill=False)
+TU("us_gen", 'w.Range("H9").NumberFormat = "0.0"', UR, 'w.Range("H9").NumberFormat = "General"', LC, UR, LC, 'w.Range("H9").Clear', LC, UR, LC)
+TU("us_gen3", 'w.Rows(9).NumberFormat = "0.0"', UR, 'w.Rows(9).NumberFormat = "General"', UR, 'w.Columns(8).NumberFormat = "0.0"', UR, 'w.Columns(8).NumberFormat = "General"', UR)
+TU("us_gen4", 'w.Range("H9").Locked = False', UR, 'w.Range("H9").Locked = True', UR, 'w.Range("H9").Value = 5', 'w.Range("H9").ClearContents', UR, 'w.Range("H9").Value = "5%"', 'w.Range("H9").ClearContents', UR)
+TU("us_imin", 'w.Columns(4).Hidden = True', UR, 'w.Columns(2).Insert', UR, 'w.Columns(2).Insert', UR, 'w.Columns(9).Insert', UR, 'w.Columns(2).Delete', UR, fill=False)
+TU("us_iat", 'w.Columns(4).Hidden = True', 'w.Columns(4).Insert', UR, 'S: w.Columns(4).Hidden & w.Columns(5).Hidden', fill=False)
+TU("us_iat2", 'w.Columns(4).Hidden = True', 'w.Columns(5).Insert', UR, 'S: w.Columns(4).Hidden & w.Columns(5).Hidden', fill=False)
+TU("us_lrow", 'w.Range("A1:F9").Value = 1', 'w.Rows("8:9").Hidden = True', LC, 'w.Rows("6:9").Hidden = True', LC, 'w.Columns("E:F").Hidden = True', LC, 'w.Rows("1:9").Hidden = True', LC, UR, fill=False)
+TU("us_lcol", 'w.Range("A1:F9").Value = 1', 'w.Columns("B:F").Hidden = True', LC, 'w.Columns("A:F").Hidden = True', LC, UR, fill=False)
+TU("us_lall", 'w.Range("A1:F9").Value = 1', 'w.Columns("A:F").Hidden = True', 'w.Rows("1:9").Hidden = True', LC, 'w.Columns("A:F").Hidden = False', LC, fill=False)
+TU("us_lgap", 'w.Range("A1:F9").Value = 1', 'w.Rows(9).Hidden = True', 'w.Rows(7).Hidden = True', LC, 'w.Columns(6).Hidden = True', 'w.Columns(4).Hidden = True', LC, fill=False)
+TU("us_in", 'w.Range("B2").NumberFormat = "0.0"', 'w.Range("B2").NumberFormat = "General"', 'w.Range("A1:C3").ClearContents', UR, LC)
+TU("us_typed", 'w.Range("H9").Value = "5%"', 'w.Range("H9").NumberFormat = "General"', 'w.Range("H9").ClearContents', UR, 'w.Range("H9").Clear', UR)
+TU("us_rowcell", 'w.Rows(9).NumberFormat = "0.0"', 'w.Range("H9").NumberFormat = "General"', UR, 'w.Rows(9).NumberFormat = "General"', UR)
+TU("us_many", 'w.Range("E5:H9").NumberFormat = "0.0"', 'w.Range("E5:H9").NumberFormat = "General"', UR, 'w.Rows(9).Delete', UR, 'w.Columns(8).Delete', UR, 'w.Range("A5").EntireRow.Insert', UR)
+TU("us_copy", 'w.Range("H9").NumberFormat = "0.0"', 'w.Range("H9").NumberFormat = "General"', 'w.Range("H9").Copy w.Range("J12")', UR, 'w.Range("E15").Copy w.Range("K13")', UR)
+TU("us_flt", 'w.Range("A1:F9").Formula = "=ROW()"', 'w.Range("A1:F9").AutoFilter 1, "<8"', LC, 'w.Range("A1:F9").AutoFilter 1, "<4"', LC, 'w.Range("A1:F9").AutoFilter 1, "99"', LC, UR, fill=False)
+TU("us_wc", 'w.Range("H9").NumberFormat = "General"', 'w.Columns(8).NumberFormat = "0.0"', UR, 'w.Columns(8).NumberFormat = "General"', UR, 'w.Columns(8).Clear', UR)
+TU("us_wr3", 'w.Range("H9").Locked = False', 'w.Rows(9).NumberFormat = "0%"', UR, 'w.Rows(9).Locked = True', UR)
+TU("us_cross", 'w.Columns(8).NumberFormat = "0.0"', 'w.Range("H9").NumberFormat = "General"', UR, 'w.Range("H9").NumberFormat = "0.0"', UR, 'w.Range("H9").ClearContents', UR, 'w.Range("H9").Clear', UR)
+TU("us_cc", 'w.Range("H9").Value = 1', 'w.Range("H9").ClearContents', UR, 'w.Range("H9").Value = #1/5/2024#', 'w.Range("H9").ClearContents', UR, 'w.Range("H9").Clear', UR)
+TU("us_cpin", 'w.Range("H9").NumberFormat = "General"', 'w.Range("H9").Value = 4', 'w.Range("A2").Copy w.Range("H9")', 'w.Range("H9").ClearContents', UR, 'w.Range("E15").Copy w.Range("H9")', UR)
+TU("us_cpin2", 'w.Range("H9").NumberFormat = "General"', 'w.Range("E15:F16").Copy w.Range("H9")', UR, 'w.Range("H9").Cut w.Range("K12")', UR)
+TU("us_cut", 'w.Range("H9").NumberFormat = "General"', 'w.Range("H9").Cut w.Range("K12")', UR)
+TU("us_big", 'w.Range("A1:XFD1").NumberFormat = "General"', UR, 'w.Range("H1:H1048576").NumberFormat = "General"', UR)
+TU("us_sheet", 'w.Range("H9").NumberFormat = "General"', 'w.Cells.NumberFormat = "General"', UR, 'w.Range("H9").NumberFormat = "General"', UR, 'w.Cells.NumberFormat = "0.0"', UR, 'w.Range("H9").NumberFormat = "General"', UR, 'w.Cells.NumberFormat = "General"', UR, 'w.Range("H9").NumberFormat = "General"', UR)
+TU("us_sheet2", 'w.Range("H9").NumberFormat = "General"', 'w.Cells.Locked = True', UR, 'w.Cells.Locked = False', UR)
+TU("us_insr", 'w.Range("H9").NumberFormat = "General"', 'w.Rows(10).Insert', UR, 'w.Rows(9).Insert', UR)
+TU("us_insc", 'w.Range("H9").NumberFormat = "General"', 'w.Columns(9).Insert', UR, 'w.Columns(8).Insert', UR)
+TU("us_insd", 'w.Range("H9").NumberFormat = "General"', 'w.Range("H10").Insert -4121', UR, 'w.Range("I9").Insert -4161', UR, 'w.Range("H9").Insert -4121', UR)
+TU("us_insv", 'w.Range("H9").Value = 1', 'w.Range("H9").NumberFormat = "General"', 'w.Rows(10).Insert', UR, 'w.Rows("9:10").ClearContents', UR)
+TU("us_spil", 'w.Range("H11").NumberFormat = "General"', 'w.Range("H9").Formula2 = "=SEQUENCE(A1+4)"', UR, 'w.Range("A1").Value = 0', UR, 'w.Range("H9").ClearContents', UR)
+TU("us_spcf", 'w.Range("H9").NumberFormat = "General"', 'w.Range("H9").Copy', 'w.Range("J12").PasteSpecial -4122', UR, 'w.Range("E15").Copy', 'w.Range("J12").PasteSpecial -4122', UR, 'w.Range("L14").PasteSpecial -4122', UR)
+TU("us_spcv", 'w.Range("H9").NumberFormat = "General"', 'w.Range("E15").Copy', 'w.Range("H9").PasteSpecial -4163', UR, 'w.Range("H9").Copy', 'w.Range("J12").PasteSpecial -4163', UR)
+TU("us_rowcp", 'w.Range("H9").NumberFormat = "General"', 'w.Rows(9).Copy w.Rows(12)', UR, 'w.Rows(15).Copy w.Rows(12)', UR)
+TU("us_srt", 'w.Range("A6").Value = 1', 'w.Range("A5").Value = 2', 'w.Range("B5").NumberFormat = "General"', 'w.Range("A5:B6").Sort w.Range("A5"), 1', 'w.Range("A5:B6").ClearContents', UR)
+TU("us_fill", 'w.Range("H9").Value = 1', 'w.Range("H9").NumberFormat = "General"', 'w.Range("H9:H12").FillDown', 'w.Range("H9:H12").ClearContents', UR)
+TU("us_sc", 'w.Cells.NumberFormat = "0.0"', UR, 'w.Columns(8).NumberFormat = "0%"', UR, 'w.Columns(8).NumberFormat = "0.0"', UR, 'w.Columns(10).NumberFormat = "0.0"', UR)
+TU("us_sr", 'w.Cells.NumberFormat = "0.0"', 'w.Rows(9).NumberFormat = "0%"', UR, 'w.Rows(12).NumberFormat = "0.0"', UR, 'w.Cells.NumberFormat = "0.0"', UR)
+TU("us_lk", 'w.Cells.Locked = False', UR, 'w.Range("H9").NumberFormat = "General"', UR, 'w.Range("J11").Locked = True', UR, 'w.Range("J11").Locked = False', UR, 'w.Columns(12).Locked = True', UR)
+TU("us_lk5", 'w.Columns(8).Locked = False', 'w.Cells.Locked = True', UR, 'w.Rows(9).Locked = False', 'w.Cells.Locked = True', UR)
+TU("us_lk7", 'w.Range("H9").Locked = False', 'w.Cells.Locked = False', UR, 'w.Cells.Locked = True', UR, 'w.Cells.Locked = True', UR)
+TU("us_tail", 'w.Columns("H:XFD").NumberFormat = "0.0"', UR, 'w.Columns("A:XFD").NumberFormat = "0.0"', UR)
+TU("us_cc2", 'w.Rows(9).NumberFormat = "0.0"', 'w.Columns(8).NumberFormat = "0.0"', UR, 'w.Rows(9).NumberFormat = "General"', UR, 'w.Rows(9).Clear', UR, 'w.Columns(8).Clear', UR)
+TU("us_cc3", 'w.Columns(8).NumberFormat = "0.0"', 'w.Rows(9).NumberFormat = "0.0"', UR, 'w.Columns(8).Clear', UR, 'w.Rows(9).Clear', UR)
+TU("us_part", 'w.Range("H5:H1048576").NumberFormat = "General"', UR, 'w.Range("E9:XFD9").NumberFormat = "General"', UR)
+TU("us_cl1", 'w.Cells.NumberFormat = "0.0"', 'w.Cells.Clear', UR, 'w.Range("B2").Value = 1', UR)
+TU("us_cl2", 'w.Cells.NumberFormat = "0.0"', 'w.Cells.ClearContents', UR, 'w.Range("A1:C3").Clear', UR)
+TU("us_cl10", 'w.Range("E6").NumberFormat = "0%"', 'w.Cells.NumberFormat = "0.0"', 'w.Cells.Clear', UR)
+TU("us_t1", 'w.Columns("H:XFD").NumberFormat = "0.0"', 'w.Range("A1:C3").Clear', UR)
+TU("us_t3", 'w.Columns("A:G").NumberFormat = "0.0"', 'w.Range("A1:C3").Clear', UR, 'w.Columns("H:XFD").NumberFormat = "0.0"', UR, 'w.Columns("B:C").NumberFormat = "0%"', UR)
+TU("us_t4", 'w.Cells.NumberFormat = "0.0"', 'w.Rows(9).NumberFormat = "0%"', 'w.Range("H9").NumberFormat = "0.0"', UR, 'w.Rows(9).Insert', UR, 'w.Columns(8).Insert', UR)
+TU("us_x2", 'w.Cells.NumberFormat = "0.0"', LC, 'w.Cells.Clear', LC, UR)
+TU("us_z1", 'w.Cells.Locked = False', 'w.Rows(9).NumberFormat = "0%"', UR, 'S: w.Range("H9").Locked & w.Range("XFD9").Locked & w.Range("H9").NumberFormat', 'w.Range("H9").Value = 1', 'w.Range("H9").ClearContents', UR, 'w.Rows(9).Clear', UR)
+TU("us_z2", 'w.Columns("H:XFD").NumberFormat = "0.0"', 'w.Rows(9).Locked = False', UR, 'S: w.Range("A9").NumberFormat & w.Range("H9").NumberFormat & w.Range("A9").Locked & w.Range("H9").Locked')
+TU("us_d1", 'w.Cells.NumberFormat = "0.0"', 'w.Columns(2).Delete', UR, 'S: w.Range("XFD1").NumberFormat & w.Range("XFC1").NumberFormat', LC)
+TU("us_d2", 'w.Cells.Locked = False', 'w.Columns("F:G").Delete', UR, 'S: w.Range("XFD1").Locked & w.Range("XFB1").Locked')
+TU("us_p1", 'w.Cells.Locked = False', 'w.Range("H9").Copy w.Range("J11")', UR, 'w.Rows(9).Copy w.Rows(12)', UR, 'w.Range("H9").Cut w.Range("J11")', UR)
+TU("us_p3", 'w.Cells.Locked = False', 'w.Columns(8).Copy w.Columns(10)', UR, 'w.Columns(8).Clear', UR, 'w.Columns(8).Copy w.Columns(12)', UR)
+TU("us_p4", 'w.Range("H9").NumberFormat = "General"', 'w.Cells.Locked = False', 'w.Range("H9").Value = 5', 'w.Range("H9").ClearContents', UR, 'w.Range("H9").Clear', UR)
+TU("us_cp", 'w.Columns(8).NumberFormat = "0.0"', 'w.Columns(8).Copy w.Columns(10)', UR, 'S: w.Range("J5").NumberFormat & w.Range("J5").Locked', 'w.Columns(5).Copy w.Columns(10)', UR, 'S: w.Range("J5").NumberFormat & w.Range("J5").Locked')
+TU("us_cp2", 'w.Rows(9).NumberFormat = "0.0"', 'w.Columns(8).NumberFormat = "0%"', 'w.Columns(8).Copy w.Columns(10)', UR, 'S: w.Range("J9").NumberFormat & w.Range("J9").Locked & " " & w.Range("J5").NumberFormat & w.Range("J5").Locked & " " & w.Range("H9").NumberFormat & w.Range("H9").Locked', 'w.Columns(8).Copy w.Columns("L:M")', UR, 'S: w.Range("L9").NumberFormat & w.Range("L9").Locked & " " & w.Range("M5").NumberFormat & w.Range("M5").Locked')
+TU("us_cp3", 'w.Columns(8).NumberFormat = "0%"', 'w.Range("H4").Value = 3', 'w.Columns("H:I").Copy w.Columns("I:J")', UR, 'S: w.Range("H4").NumberFormat & w.Range("H4").Locked & " " & w.Range("I4").NumberFormat & w.Range("I4").Locked & " " & w.Range("J4").NumberFormat & w.Range("J4").Locked')
+TU("us_ct", 'w.Columns(8).NumberFormat = "0.0"', 'w.Range("H9").Value = 5', 'w.Range("H9").Cut w.Range("K12")', 'S: w.Range("H9").NumberFormat & w.Range("H9").Locked & " " & w.Range("K12").NumberFormat & w.Range("K12").Locked', UR)
+TU("us_ct2", 'w.Cells.Locked = False', 'w.Range("H9").Value = 5', 'w.Range("H9").Cut w.Range("K12")', 'S: w.Range("H9").NumberFormat & w.Range("H9").Locked & " " & w.Range("K12").NumberFormat & w.Range("K12").Locked', UR)
+TU("us_ct3", 'w.Rows(9).NumberFormat = "0.0"', 'w.Range("H9").Value = 5', 'w.Range("H9").Cut w.Range("K12")', 'S: w.Range("H9").NumberFormat & w.Range("H9").Locked & " " & w.Range("K12").NumberFormat & w.Range("K12").Locked', UR)
+TU("us_ct4", 'w.Columns(8).NumberFormat = "0.0"', 'w.Range("H9").NumberFormat = "0%"', 'w.Range("H9").Cut w.Range("K12")', 'S: w.Range("H9").NumberFormat & w.Range("H9").Locked & " " & w.Range("K12").NumberFormat & w.Range("K12").Locked', UR)
+TU("us_w0", 'w.Range("A1").Value = 1', 'w.Columns(4).ColumnWidth = 0', UR, LC, 'w.Columns(9).ColumnWidth = 0', UR, 'w.Columns(9).ColumnWidth = 12', UR, fill=False, module="TAppear")
+TU("us_own", 'w.Range("A1").Value = 1', 'w.Columns(9).ColumnWidth = 20', UR, 'w.Columns(9).Hidden = True', UR, LC, 'w.Columns(9).Hidden = False', UR, fill=False, module="TAppear")
+TU("us_wmin", 'w.Columns(4).ColumnWidth = 0', UR, 'w.Columns(2).Insert', UR, 'w.Columns(2).Delete', UR, 'w.Columns(4).ColumnWidth = 9', UR, fill=False, module="TAppear")
+TU("us_wd", 'w.Columns("A:XFD").ColumnWidth = 12', 'w.Columns("D:XFD").Hidden = True', UR, LC, 'w.Columns("D:XFD").Hidden = False', UR, module="TAppear")
+TU("us_wd2", 'w.Columns("H:XFD").ColumnWidth = 12', UR, 'w.Columns("J:XFD").Hidden = True', UR, LC, module="TAppear")
+# Columns with a width of their own, unlike the last column's, are in use once hidden
+TU("uw_fit", 'w.Columns(9).AutoFit', 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_fit2", 'w.Range("I2").Value = "a long text in here"', 'w.Columns(9).AutoFit', 'w.Range("I2").ClearContents', UR, 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_fit3", 'w.Columns(9).ColumnWidth = 12', 'w.Columns(9).AutoFit', 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_cw", 'w.Columns(2).Copy w.Columns(9)', UR, 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_wi", 'w.Columns(9).ColumnWidth = 12', 'w.Columns(9).Insert', 'w.Columns(9).Hidden = True', UR, 'w.Columns(10).Hidden = True', UR, module="TAppear")
+TU("uw_wi2", 'w.Columns(9).ColumnWidth = 12', 'w.Columns(10).Insert', 'w.Columns(10).Hidden = True', UR, module="TAppear")
+TU("uw_wd", 'w.Columns(9).ColumnWidth = 12', 'w.Columns(2).Delete', 'w.Columns(8).Hidden = True', UR, 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_c1", 'w.Columns(12).ColumnWidth = 12', 'w.Columns(12).Copy w.Columns(9)', UR, 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_c2", 'w.Columns(9).ColumnWidth = 12', 'w.Columns(12).Copy w.Columns(9)', 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_c3", 'w.Columns(12).ColumnWidth = 12', 'w.Columns(12).Cut w.Columns(9)', 'w.Columns(9).Hidden = True', UR, 'w.Columns(12).Hidden = True', UR, module="TAppear")
+TU("uw_c4", 'w.Columns(12).ColumnWidth = 12', 'w.Range("L1:L5").Copy w.Range("I1")', 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_x2", 'w.Columns("A:XFD").ColumnWidth = 12', 'w.Columns(2).Insert', 'w.Columns("F:XFD").Hidden = True', UR, module="TAppear")
+TU("uw_k1", 'w.Columns(9).ColumnWidth = 12', 'w.Columns(9).Clear', 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_k2", 'w.Columns(9).ColumnWidth = 12', 'w.Cells.Clear', 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_k3", 'w.Columns(9).Hidden = True', 'w.Columns(9).ColumnWidth = 12', UR, 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_k4", 'w.Range("I2").Value = "a long text in here"', 'w.Columns(9).Hidden = True', 'w.Columns(9).AutoFit', 'w.Range("I2").ClearContents', UR, 'w.Columns(9).Hidden = True', UR, module="TAppear")
+TU("uw_y2", 'w.Columns("A:XFD").ColumnWidth = 12', 'w.Columns("F:XFD").Hidden = True', UR, module="TAppear")
+TU("uw_y3", 'w.Columns("A:XFD").ColumnWidth = 12', 'w.Columns("E:E").Hidden = True', UR, 'w.Columns("G:G").Hidden = True', UR, 'w.Columns("I:XFD").Hidden = True', UR, module="TAppear")
+TU("uw_y4", 'w.Columns("H:XFD").ColumnWidth = 12', 'w.Columns("J:XFD").Hidden = True', UR, 'w.Columns("E:E").Hidden = True', UR, 'w.Columns("H:H").Hidden = True', UR, module="TAppear")
+TU("uw_y5", 'w.Columns("A:XFD").ColumnWidth = 12', 'w.Columns("E:E").Hidden = True', 'w.Columns(5).ColumnWidth = 14', UR, 'w.Columns("E:E").Hidden = True', UR, module="TAppear")
+TU("uw_y7", 'w.Columns("H:XFD").Hidden = True', UR, 'w.Columns(7).ColumnWidth = 12', UR, 'w.Columns("G:G").Hidden = True', UR, module="TAppear")
+TU("uw_y8", 'w.Columns(7).ColumnWidth = 12', 'w.Columns("H:XFD").Hidden = True', UR, 'w.Columns("H:XFD").Hidden = False', UR, module="TAppear")
+TU("uw_y10", 'w.Columns("A:XFC").ColumnWidth = 12', 'w.Columns("I:I").Hidden = True', UR, 'w.Columns("K:XFD").Hidden = True', UR, module="TAppear")
+TU("uw_y11", 'w.Columns("A:XFD").ColumnWidth = 12', 'w.Columns("H:XFD").Hidden = True', UR, 'w.Columns("H:XFD").Hidden = False', 'w.Columns("I:I").Hidden = True', UR, module="TAppear")
+TU("uw_y12", 'w.Columns("H:XFD").ColumnWidth = 12', 'w.Columns("I:I").Hidden = True', UR, 'w.Columns("L:M").Hidden = True', UR, module="TAppear")
+# Names that are formulas, and constants kept as names: worked out where they are used, as array formulas are
+NAMES += [(f"nf{k}", v, False) for k, v in dict(Block="OFFSET(NamF!$A$1,0,0,NamF!$B$1,1)", Upto="NamF!$A$1:INDEX(NamF!$A$1:$A$5,NamF!$B$1)", Rate="0.2", Neg="-1.5", Word='"b"', Numeral='"5"', Yes="TRUE", List="{1,2,3}",
+   Total="SUM(NamF!$A$1:$A$3)", Twice="NamF!$A$1:$A$5*2", Again="nfBlock", One="OFFSET(NamF!$A$1,1,0)", Plus="nfRate+1", Cells="NamF!$A$1:$A$5", Err="1/0").items()]
+def named(name, *formulas, prop="Formula", at="E"):
+    T("TNamed", name, ws_("NamF"), 'ws.Range("E1:P20").Clear', "ws.Range(\"B1\").Value = 3", *[x for k, f in enumerate(formulas, 2) for x in (f'ws.Range("{at}{k}").{prop} = {q(f)}', f'S: ws.Range("{at}{k}").Text')])
+named("nm_sum", "=SUM(nfBlock)", "=SUM(nfUpto)", "=SUM(nfTwice)", "=SUM(nfAgain)", "=SUM(nfList)", "=nfTotal", "=nfTotal+nfRate", "=nfPlus", "=nfNeg*2", "=SUM(nfBlock,nfRate)", "=AVERAGE(nfBlock)", "=COUNT(nfUpto)", "=MAX(nfTwice)", "=nfErr", "=IFERROR(nfErr,7)")
+named("nm_one", "=nfBlock", "=nfBlock", "=nfBlock", "=nfTwice", "=nfList", "=nfOne", "=nfOne+1", "=nfBlock+1", "=nfUpto*2", "=nfWord", "=nfYes", "=nfNumeral", "=nfNumeral+1", "=nfWord&nfRate", "=nfUpto&\"x\"")
+named("nm_text", "=SUM(nfNumeral)", "=SUM(nfYes)", "=COUNT(nfNumeral)", "=COUNT(nfYes)", "=COUNTA(nfWord)", "=AND(nfYes)", "=MAX(nfNumeral,1)", "=SUM(nfRate,1)", "=IF(nfYes,1,2)", "=LEN(nfWord)", "=ISNUMBER(nfRate)", "=ISTEXT(nfWord)", "=TYPE(nfList)", "=TYPE(nfBlock)", "=SUM(nfWord)")
+named("nm_look", "=INDEX(nfBlock,2)", "=MATCH(20,nfBlock,0)", "=VLOOKUP(20,nfBlock,1,FALSE)", "=SUMIF(nfBlock,\">10\")", "=COUNTIF(nfUpto,\">10\")", "=SUMIF(nfBlock,\">10\",NamF!D1:D5)", "=INDEX(nfList,2)", "=INDEX(nfTwice,3)", "=MATCH(40,nfTwice,0)", "=LOOKUP(25,nfBlock)", "=SUMPRODUCT(nfBlock,nfUpto)", "=SUMPRODUCT(nfTwice*nfRate)", "=INDEX(nfRate,1)", "=SMALL(nfTwice,2)", "=COUNTIF(nfTwice,\">10\")")
+named("nm_cells", "=ROWS(nfBlock)", "=COLUMNS(nfBlock)", "=ROWS(nfTwice)", "=ROWS(nfList)", "=COLUMNS(nfList)", "=ROW(nfOne)", "=ROW(nfRate)", "=ISREF(nfBlock)", "=ISREF(nfRate)", "=ISREF(nfTwice)", "=SUM(OFFSET(nfBlock,1,0))", "=SUM(nfBlock:NamF!A5)", "=SUM(INDIRECT(\"nfBlock\"))", "=INDIRECT(\"nfRate\")", "=SUM(INDIRECT(\"nfCells\"))")
+named("nm_spill", "=nfRate", "=nfOne", "=SUM(nfBlock*nfUpto)", "=SUM((nfBlock>10)*1)", "=MAX(nfBlock)", "=TEXTJOIN(\"-\",TRUE,nfBlock)", "=SUM(FILTER(nfBlock,nfBlock>10))", "=XLOOKUP(20,nfBlock,nfUpto)", "=TEXTJOIN(\"-\",TRUE,nfTwice)", "=LET(nfRate,3,nfRate+1)", "=SUM(nfList*nfRate)", prop="Formula2")
+T("TNamed", "nm_change", ws_("NamF"), 'ws.Range("E1:P20").Clear', 'ws.Range("B1").Value = 3', 'ws.Range("E2").Formula = "=SUM(nfBlock)"', 'ws.Range("E3").Formula = "=nfTotal"', 'ws.Range("E4").Formula2 = "=nfBlock"', blk("E2:E8"), 'ws.Range("B1").Value = 2', blk("E2:E8"),
+  'ws.Range("A1").Value = 11', blk("E2:E8"), 'ws.Range("B1").Value = 4', blk("E2:E8"), 'ws.Range("A1").Value = 10', 'ws.Range("B1").Value = 3', 'S: ws.Range("E2").Formula & ws.Range("E4").Formula2')
+T("TNamed", "nm_vba", ws_("NamF"), 'ws.Range("B1").Value = 3', 'S: ws.Range("nfBlock").Address', 'S: ws.Range("nfUpto").Address', 'E: s = ws.Range("nfRate").Address', 'E: s = ws.Range("nfTwice").Address', 'S: ThisWorkbook.Names("nfBlock").RefersToRange.Address', 'E: s = ThisWorkbook.Names("nfRate").RefersToRange.Address',
+  'V: ws.Evaluate("nfRate")', 'V: ws.Evaluate("nfTotal")', 'S: ws.Evaluate("nfOne").Address', 'V: ws.Evaluate("SUM(nfBlock)")', 'V: ws.Evaluate("nfRate*2")', 'S: UBound(ws.Evaluate("nfTwice"), 1)', 'S: ws.Range("nfAgain").Address', 'S: ThisWorkbook.Names("nfBlock").RefersTo', 'S: ThisWorkbook.Names("nfRate").RefersTo')
+T("TNamed", "nm_shift", ws_("NamG"), 'ws.Range("A1").Value = 1', 'ws.Range("A2").Value = 2', 'ws.Range("A3").Value = 4', 'ws.Range("A4").Value = 8', 'ws.Range("B1").Value = 3', 'ws.Range("E9").Formula = "=SUM(ngBlock)"', 'ws.Range("E10").Formula = "=ngAll"', blk("E9:E10"), "ws.Rows(2).Delete",
+  blk("E8:E9"), 'S: ThisWorkbook.Names("ngBlock").RefersTo & ThisWorkbook.Names("ngAll").RefersTo', "ws.Rows(1).Insert", blk("E9:E10"), 'S: ThisWorkbook.Names("ngBlock").RefersTo & ThisWorkbook.Names("ngAll").RefersTo', "ws.Rows(2).Delete", 'S: ws.Range("E8").Text & ws.Range("E9").Text')
+NAMES += [("ngBlock", "OFFSET(NamG!$A$1,0,0,NamG!$B$1,1)", False), ("ngAll", "SUM(NamG!$A$1:$A$4)", False)]
+SHEETS += [("NamF", [8] * 4, [[10, 3, "a", 1]] + [[10 * k, None, "abcde"[k - 1], k] for k in range(2, 6)]), ("NamG", [8], [])]
+# An error written in a formula, as a deleted reference leaves one: the operator reads its left side first
+BROKEN = ["=A1*#REF!", "=#REF!*A1", "=A1*A2", "=A2*A1", "=A1+#N/A", "=-A1+#REF!", "=A1&#REF!", "=A1>#REF!", '="a"*NA()', "=A1/0+A2", "=A1^#REF!", "=#REF!-A1", "=(A1*1)+A2"]
+TR("TShift2", "sh_broken", 'w.Range("A1").Value = "a"', 'w.Range("A2").Formula = "=NA()"', *[x for k, f in enumerate(BROKEN, 1) for x in (f'w.Range("H{k}").Formula = {q(f)}', f'S: w.Range("H{k}").Text')], fill=())
+# Lists in formulas that are not dynamic arrays (.Formula), beside the same as one (.Formula2): a name that stands for a
+# list, lists worked out on the way, and what still reads one value inside SUMPRODUCT, on the list's rows and below them
+NAMES += [("nlRow", "{1,2,3}", False), ("nlCol", "{1;2;3}", False), ("nlMix", '{"a",22}', False), ("nlExp", "{1,2,3}*2", False), ("nlTwice", "Arr1!$A$1:$A$3*2", False)]
+LISTS = [
+    '=SUM(nlRow*2)', '=SUM({1,2,3}*2)', '=nlRow*2', '=SUM(LARGE(A1:C1,nlRow))',
+    '=SUM(IF(nlRow>1,1,0))', '=MAX(nlRow+1)', '=SUMPRODUCT(nlRow*2)', '=COUNT(nlRow*1)',
+    '=SUM(nlTwice*1)', '=INDEX(nlRow*2,2)', '=SUM(ABS(nlRow))', '=SUM(-nlRow)',
+    '=AND(nlRow>1)', '=SUM(ABS({1,-2}))', '=SUM(nlRow)', '=SUM(nlTwice)',
+    '=MAX(nlRow)', '=SUM(ROUND(nlRow,0))', '=SUM(nlRow*{1,2,3})', '=SUM(nlCol*A1:A3)',
+    '=SUMPRODUCT(nlCol*A1:A3)', '=SUM(nlRow*A1:C1)', '=SUM((nlRow)*1)', '=SUM(nlRow^2)',
+    '=SUM(LEN(nlMix))', '=SUM(IF(1,nlRow))', '=SUM(IF({1,0,1},nlRow))', '=ABS(nlRow)',
+    '=SUM(CHOOSE(nlRow,5,6,7))', '=SUM(CHOOSE({1,2,3},5,6,7))', '=SUM(INDEX(nlRow,2),1)', '=MATCH(2,nlRow*1,0)',
+    '=SUM(COUNTIF(A1:C3,nlRow))', '=SUM(COUNTIF(A1:C3,{1,2}))', '=SUM(MOD(nlRow,2))', '=SUM(nlExp)',
+    '=SUM(nlExp*1)', '=ROWS(nlCol*1)', '=COLUMNS(nlRow*1)', '=SUM(LEFT(nlMix,1)*1)',
+    '=SUM(IFERROR(nlRow,0))', '=SUM(VLOOKUP(nlRow,A1:B3,2,0))', '=SUM(SUMIF(A1:A3,nlRow))', '=SUM(nlRow>1)',
+    '=ROWS(A1:A3*1)', '=COLUMNS(A1:C1*1)', '=ROWS(ABS(nlCol))', '=ROWS(ABS(A1:A3))',
+    '=SUM(N({1,2,3}))', '=SUM(N(A1:C1))', '=SUM(N(nlRow*1))', '=MATCH(2,{1,2,3}*1,0)',
+    '=MATCH(2,A1:C1*1,0)', '=MATCH(2,ABS(nlRow),0)', '=MATCH(2,nlRow,0)', '=INDEX(ABS(nlRow),2)',
+    '=INDEX(ABS(A1:C1),2)', '=SUM(ROWS(nlCol)*nlRow)', '=LOOKUP(2,nlRow*1)', '=LOOKUP(2,1/(nlRow=2),nlRow)',
+    '=SUMPRODUCT((nlCol>1)*1)', '=SUMPRODUCT(IF(nlCol>1,1,0))', '=SUMPRODUCT(ABS(nlCol))', '=HLOOKUP(2,nlRow*1,1,0)',
+    '=XLOOKUP(2,nlRow*1,nlRow)', '=XMATCH(2,nlRow*1)', '=TEXTJOIN("-",TRUE,nlRow*1)', '=LARGE(nlRow*1,1)',
+    '=RANK(2,A1:C1)', '=PERCENTILE(nlRow*1,1)', '=AND(nlRow*1)', '=OR(nlRow>1)',
+    '=PRODUCT(nlRow*1)', '=MEDIAN(nlRow*1)', '=COUNTA(nlRow*1)', '=AVERAGE(nlRow*1)',
+    '=STDEV(nlRow*1)', '=SUM(MATCH(nlRow,nlRow*1,0))',
+]
+CHOSEN = [
+    '=SUMPRODUCT(IF(A1:A3>1,1,0))', '=SUMPRODUCT(IF(A1:A3>1,B1:B3,0))', '=SUMPRODUCT((IF(A1:A3>1,1,0)=1)*1)', '=INDEX(IF(A1:A3>1,1,0),3)',
+    '=SUMPRODUCT(IFERROR(A1:A3/0,1))', '=SUMPRODUCT(CHOOSE(A1:A3,5,6,7))', '=LOOKUP(2,IF(A1:A3>1,A1:A3))', '=MATCH(TRUE,INDEX(A1:A3>1,0),0)',
+    '=SUMPRODUCT(IFNA(A1:A3,1))', '=SUMPRODUCT(ABS(IF(A1:A3>1,2,0)))', '=SUMPRODUCT(IF({1,0,1},A1:C1))', '=SUMPRODUCT(SUMIF(A1:A3,A1:A3))',
+    '=SUMPRODUCT(IF(1,A1:A3))', '=SUMPRODUCT(IF(A1,A1:A3,B1:B3))', '=SUMPRODUCT(SWITCH(A1:A3,1,5,2,6,7))', '=SUMPRODUCT(IFS(A1:A3>1,1,TRUE,0))',
+    '=SUMPRODUCT(AND(A1:A3>1)*1)', '=SUMPRODUCT(IF(A1:A3=2,1,0)*B1:B3)', '=SUMPRODUCT(IF(A1:A3>1,1,0),B1:B3)', '=SUMPRODUCT(IF(ISNUMBER(A1:A3),1,0))',
+    '=SUMPRODUCT(IF(A1:A3>B1:B3,1,2))', '=SUMPRODUCT(IFERROR(A1:A3,0)*B1:B3)', '=SUMPRODUCT(IF(A2>1,1,0)*A1:A3)', '=ROWS(IF(A1:A3>1,1,0))',
+    '=XLOOKUP(2,IF(A1:A3>1,A1:A3),B1:B3)', '=SUMPRODUCT(LEN(IF(A1:A3>1,A1:A3,33)))', '=SUMPRODUCT(SUM(A1:A3*1))', '=SUMPRODUCT(MAX((A1:A3>1)*B1:B3))',
+    '=SUMPRODUCT(CHOOSE({1,2},A1:A3,B1:B3))', '=SUMPRODUCT(INDEX(A1:A3*2,0))', '=SUM(INDEX(IF(A1:A3>1,B1:B3),0))', '=SUM(INDEX(IF(A1:A3>1,B1:B3,0)*1,0))',
+    '=SUMPRODUCT(MATCH(A1:A3,A1:A3,0))', '=SUMPRODUCT(VLOOKUP(A1:A3,A1:C3,2,0))', '=SUMPRODUCT(ROUND(IF(A1:A3>1,1,0),0))', '=SUMPRODUCT(IF(IF(A1:A3>1,1,0)=1,1,0))',
+    '=SUMPRODUCT(MOD(A1:A3,2)*IF(A1:A3>1,1,5))', '=SUMPRODUCT(N(A1:A3>1))', '=SUMPRODUCT(N(IF(A1:A3>1,1,0)))', '=SUMPRODUCT(COUNTIF(A1:C3,IF(A1:A3>1,2,1)))',
+    '=LOOKUP(2,1/(IF(A1:A3=2,1,0)=1),B1:B3)', '=SUMPRODUCT(IFERROR(1/(A1:A3-2),0))', '=SUMPRODUCT(LARGE(IF(A1:A3>1,A1:A3,0),1))', '=SUMPRODUCT(AVERAGE(IF(A1:A3>1,A1:A3)))',
+    '=AND(INDEX(A1:A3>0,0))',
+]
+INSIDE = [
+    '=SUMPRODUCT(LEFT("abc",A1:A3))', '=SUMPRODUCT(RIGHT("abc",A1:A3))', '=SUMPRODUCT(MID("abcd",A1:A3,1))', '=SUMPRODUCT(LEN(A1:A3))',
+    '=SUMPRODUCT(TRIM(A1:A3)*1)', '=SUMPRODUCT(SUBSTITUTE(A1:A3,1,5)*1)', '=SUMPRODUCT(REPLACE("1234",A1:A3,1,"")*1)', '=SUMPRODUCT(FIND(A1:A3,"0123"))',
+    '=SUMPRODUCT(SEARCH(A1:A3,"0123"))', '=SUMPRODUCT(TEXT(A1:A3,"0")*1)', '=SUMPRODUCT(VALUE(A1:A3))', '=SUMPRODUCT(UPPER(A1:A3)*1)',
+    '=SUMPRODUCT(LOWER(A1:A3)*1)', '=SUMPRODUCT(PROPER(A1:A3)*1)', '=SUMPRODUCT(CODE(A1:A3))', '=SUMPRODUCT(LEN(CHAR(A1:A3+64)))',
+    '=SUMPRODUCT(EXACT(A1:A3,2)*1)', '=SUMPRODUCT(LEN(REPT("a",A1:A3)))', '=SUMPRODUCT(CONCATENATE(A1:A3,1)*1)', '=SUMPRODUCT(YEAR(A1:A3*400))',
+    '=SUMPRODUCT(MONTH(A1:A3*40))', '=SUMPRODUCT(DAY(A1:A3))', '=SUMPRODUCT(DATE(2020,A1:A3,1))', '=SUMPRODUCT(TIME(A1:A3,0,0)*24)',
+    '=SUMPRODUCT(WEEKDAY(A1:A3))', '=SUMPRODUCT(HOUR(A1:A3/24))', '=SUMPRODUCT(MINUTE(A1:A3/99))', '=SUMPRODUCT(DAYS(A1:A3,1))',
+    '=SUMPRODUCT(ROUND(A1:A3/3,1))', '=SUMPRODUCT(ROUNDUP(A1:A3/3,1))', '=SUMPRODUCT(INT(A1:A3/2))', '=SUMPRODUCT(MOD(A1:A3,2))',
+    '=SUMPRODUCT(POWER(A1:A3,2))', '=SUMPRODUCT(CEILING(A1:A3,2))', '=SUMPRODUCT(FLOOR(A1:A3+2,2))', '=SUMPRODUCT(SIGN(A1:A3))',
+    '=SUMPRODUCT(TRUNC(A1:A3/2))', '=SUMPRODUCT(ABS(A1:A3))', '=SUMPRODUCT(SLN(A1:A3,0,1))', '=SUMPRODUCT(HLOOKUP(A1:A3,A1:C3,2,0))',
+    '=SUMPRODUCT(VLOOKUP(2,A1:C3,A1:A3,0))', '=SUMPRODUCT(LOOKUP(A1:A3,A1:A3,B1:B3))', '=SUMPRODUCT(XLOOKUP(A1:A3,A1:A3,B1:B3))', '=SUMPRODUCT(MATCH(A1:A3,A1:A3,0))',
+    '=SUMPRODUCT(XMATCH(A1:A3,A1:A3))', '=SUMPRODUCT(INDEX(A1:A3,A1:A3))', '=SUMPRODUCT(LARGE(A1:C3,A1:A3))', '=SUMPRODUCT(SMALL(A1:C3,A1:A3))',
+    '=SUMPRODUCT(PERCENTILE(A1:C3,A1:A3/4))', '=SUMPRODUCT(RANK(A1:A3,A1:C3))', '=SUMPRODUCT(COUNTIF(A1:C3,A1:A3))', '=SUMPRODUCT(COUNTIFS(A1:C3,A1:A3))',
+    '=SUMPRODUCT(SUMIFS(A1:A3,B1:B3,A1:A3))', '=SUMPRODUCT(AVERAGEIF(A1:C3,A1:A3))', '=SUMPRODUCT(SUMIF(A1:C3,A1:A3))', '=SUMPRODUCT(NOT(A1:A3>1)*1)',
+    '=SUMPRODUCT(ISERROR(A1:A3)*1)', '=SUMPRODUCT(ISNUMBER(A1:A3)*1)', '=SUMPRODUCT(ISTEXT(A1:A3)*1)', '=SUMPRODUCT(ISBLANK(A1:A3)*1)',
+    '=SUMPRODUCT(ISODD(A1:A3)*1)', '=SUMPRODUCT(TYPE(A1:A3))', '=SUMPRODUCT(ERROR.TYPE(A1:A3/0))', '=SUMPRODUCT(ROW(A1:A3))',
+    '=SUMPRODUCT(SUBTOTAL(A1:A3,A1:A3))', '=SUMPRODUCT(SUMPRODUCT(A1:A3*1))', '=SUMPRODUCT(SUM(IF(1,A1:A3)))', '=SUMPRODUCT(EDATE(A1:A3,1))',
+    '=SUMPRODUCT(WEEKNUM(A1:A3))', '=SUMPRODUCT(QUOTIENT(A1:A3,2))', '=SUMPRODUCT(ISEVEN(A1:A3)*1)', '=SUMPRODUCT(HLOOKUP(2,A1:C3,A1:A3,0))',
+    '=SUMPRODUCT(LEN(TEXTJOIN("",TRUE,A1:A3)))',
+]
+VIEWED = [
+    '=SUM({1,2,3}*2)', '=SUMPRODUCT(nlRow*2)', '=INDEX(nlRow*2,2)', '=SUM(ABS({1,-2}))',
+    '=SUMPRODUCT(nlCol*A1:A3)', '=SUM(IF(1,nlRow))', '=SUM(IF({1,0,1},nlRow))', '=SUM(CHOOSE({1,2,3},5,6,7))',
+    '=SUM(INDEX(nlRow,2),1)', '=SUM(COUNTIF(A1:C3,{1,2}))', '=ROWS(nlCol*1)', '=COLUMNS(nlRow*1)',
+    '=ROWS(A1:A3*1)', '=COLUMNS(A1:C1*1)', '=ROWS(ABS(nlCol))', '=ROWS(ABS(A1:A3))',
+    '=SUM(N({1,2,3}))', '=SUM(N(A1:C1))', '=MATCH(2,{1,2,3}*1,0)', '=MATCH(2,A1:C1*1,0)',
+    '=MATCH(2,nlRow,0)', '=INDEX(ABS(nlRow),2)', '=INDEX(ABS(A1:C1),2)', '=LOOKUP(2,nlRow*1)',
+    '=LOOKUP(2,1/(nlRow=2),nlRow)', '=SUMPRODUCT((nlCol>1)*1)', '=SUMPRODUCT(ABS(nlCol))', '=XMATCH(2,nlRow*1)',
+    '=RANK(2,A1:C1)', '=SUMPRODUCT(IF(A1:A3>1,1,0))', '=SUMPRODUCT(IF(A1:A3>1,B1:B3,0))', '=SUMPRODUCT((IF(A1:A3>1,1,0)=1)*1)',
+    '=SUMPRODUCT(IFERROR(A1:A3/0,1))', '=SUMPRODUCT(CHOOSE(A1:A3,5,6,7))', '=LOOKUP(2,IF(A1:A3>1,A1:A3))', '=MATCH(TRUE,INDEX(A1:A3>1,0),0)',
+    '=SUMPRODUCT(IFNA(A1:A3,1))', '=SUMPRODUCT(ABS(IF(A1:A3>1,2,0)))', '=SUMPRODUCT(IF({1,0,1},A1:C1))', '=SUMPRODUCT(SUMIF(A1:A3,A1:A3))',
+    '=SUMPRODUCT(IF(1,A1:A3))', '=SUMPRODUCT(IF(A1,A1:A3,B1:B3))', '=SUMPRODUCT(SWITCH(A1:A3,1,5,2,6,7))', '=SUMPRODUCT(IFS(A1:A3>1,1,TRUE,0))',
+    '=SUMPRODUCT(AND(A1:A3>1)*1)', '=SUMPRODUCT(IF(A1:A3=2,1,0)*B1:B3)', '=SUMPRODUCT(IF(A1:A3>1,1,0),B1:B3)', '=SUMPRODUCT(IF(ISNUMBER(A1:A3),1,0))',
+    '=SUMPRODUCT(IF(A1:A3>B1:B3,1,2))', '=SUMPRODUCT(IFERROR(A1:A3,0)*B1:B3)', '=SUMPRODUCT(IF(A2>1,1,0)*A1:A3)', '=ROWS(IF(A1:A3>1,1,0))',
+    '=SUMPRODUCT(LEN(IF(A1:A3>1,A1:A3,33)))', '=SUMPRODUCT(SUM(A1:A3*1))', '=SUMPRODUCT(MAX((A1:A3>1)*B1:B3))', '=SUMPRODUCT(CHOOSE({1,2},A1:A3,B1:B3))',
+    '=SUMPRODUCT(INDEX(A1:A3*2,0))', '=SUM(INDEX(IF(A1:A3>1,B1:B3),0))', '=SUM(INDEX(IF(A1:A3>1,B1:B3,0)*1,0))', '=SUMPRODUCT(MATCH(A1:A3,A1:A3,0))',
+    '=SUMPRODUCT(VLOOKUP(A1:A3,A1:C3,2,0))', '=SUMPRODUCT(ROUND(IF(A1:A3>1,1,0),0))', '=SUMPRODUCT(IF(IF(A1:A3>1,1,0)=1,1,0))', '=SUMPRODUCT(MOD(A1:A3,2)*IF(A1:A3>1,1,5))',
+    '=SUMPRODUCT(N(A1:A3>1))', '=SUMPRODUCT(N(IF(A1:A3>1,1,0)))', '=SUMPRODUCT(COUNTIF(A1:C3,IF(A1:A3>1,2,1)))', '=LOOKUP(2,1/(IF(A1:A3=2,1,0)=1),B1:B3)',
+    '=SUMPRODUCT(IFERROR(1/(A1:A3-2),0))', '=SUMPRODUCT(LARGE(IF(A1:A3>1,A1:A3,0),1))', '=SUMPRODUCT(AVERAGE(IF(A1:A3>1,A1:A3)))', '=SUMPRODUCT(VLOOKUP(2,A1:C3,A1:A3,0))',
+]
+def TL(prefix, formulas, low=0, view=False):
+    for n in range(0, len(formulas), 15):
+        SHEETS.append((f"Arr{sum(s[0].startswith('Arr') for s in SHEETS) + 1}", [12] * 8, [[1, 2, 3], [2, 3, 4], [3, 4, 5]]))
+        T("TLists", f"{prefix}{n // 15 + 1}", "Dim w As Object", f"Set w = {W(SHEETS[-1][0])}", *[x for k, f in enumerate(formulas[n : n + 15], 1 + low) for x in (
+          (f'w.Range("E{k}").Formula = {q(f)}', f'S: w.Range("E{k}").Formula2') if view else (f'w.Range("E{k}").Formula = {q(f)}', f'w.Range("G{k}").Formula2 = {q(f)}', f'S: w.Range("E{k}").Text & " " & w.Range("G{k}").Text'))])
+TL("li_name", LISTS)
+TL("li_one", CHOSEN)
+TL("li_below", CHOSEN, low=20)
+TL("li_in", INSIDE, low=20)
+TL("li_view", VIEWED, view=True)
+SHEETS += [("ShiftA", [8], []), ("ShiftB", [8], []), ("ShiftN", [8], [])] + [(name, [8], []) for name in OWNED]
+
 SHEETS += [(f"V{i}", [8], []) for i in range(1, 7)]  # the last sheets of the workbook: hiding the last is tried
 
 def sheets(index):

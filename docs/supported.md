@@ -83,7 +83,7 @@ Some come with limits, and stop the run outside them:
 | Workbook | Activate, ActiveSheet, Name, Names, Protect, ProtectStructure, ProtectWindows, Save (the copy is saved when the run ends), Sheets, Unprotect, Worksheets |
 | Sheets, Worksheets | Count, Item, Select (selecting several sheets groups them, as in Excel) |
 | Worksheet | Activate, AutoFilter (its Range and FilterMode), AutoFilterMode, Calculate, Cells, CodeName, Columns, Evaluate, FilterMode, Index, Name (renaming a sheet updates the formulas and names that refer to it), Parent, Paste, Protect, ProtectContents, ProtectDrawingObjects, Protection (its Allow... options), ProtectionMode, ProtectScenarios, Range, Rows, Select, ShowAllData, Sort, Tab (below), Unprotect, UsedRange, Visible |
-| Range | Activate, Address, Areas, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Find, FindNext, FindPrevious (below), Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, RemoveDuplicates (below), Replace (below), Resize, Row, Rows, Select, Sort, SpecialCells (below), Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
+| Range | Activate, Address, Areas, AutoFill, AutoFilter, AutoFit (of rows or columns: below), Calculate, Cells, Clear, ClearContents, Column, Columns, Copy, Count, CurrentRegion, Cut, Delete (below), End, EntireColumn, EntireRow, FillDown, FillLeft, FillRight, FillUp, Find, FindNext, FindPrevious (below), Formula, Formula2, Formula2R1C1, FormulaR1C1, Hidden, Insert (below), Item, Locked, NumberFormat, Offset, Parent, PasteSpecial, RemoveDuplicates (below), Replace (below), Resize, Row, Rows, Select, Sort, SpecialCells (below), Text, Value, Value2, Worksheet; set only, when told to pass over them (below): Borders, BorderAround, ColumnWidth, Font, Interior, RowHeight and the alignment settings |
 | Areas | Count, Item, For Each |
 | Sort (Worksheet.Sort) | SortFields (Add, Add2, Clear, Count), SetRange, Header, MatchCase, Orientation, SortMethod, Apply |
 | Name | Name, RefersTo, RefersToRange |
@@ -135,9 +135,12 @@ formats, protection, fills, cuts, `RemoveDuplicates` and worksheet functions lis
   `$`, and a code Excel cannot read (`[Red`, five sections, `0.00e+00`) is error 1004. A code with letters Excel reads
   its own way (`abc` becomes `\abbc`, `0.00 kg` is refused) stops the run. A whole row, column or sheet takes the
   format itself, so that cells written there later have it; a range that runs to the sheet's last row formats its
-  columns, and its cells above keep theirs. Several cells with different formats read as `Null`, and rows and columns
-  formatted whole count in `UsedRange`. `Locked` is set and read the same way. `NumberFormatLocal`, `Style` and an
-  array of formats stop the run.
+  columns, and its cells above keep theirs. Several cells with different formats read as `Null`. `Locked` is set and
+  read the same way. `NumberFormatLocal`, `Style` and an array of formats stop the run.
+- **`UsedRange`** counts, besides cells with something in them, an empty cell whose format or lock differs from its
+  row's or column's, one *given* `General` or locked included; rows and columns whose format or lock differs from the
+  sheet's last column's, so that the whole sheet formatted alike adds nothing; merged areas; and rows and columns
+  hidden, as said under `AutoFit` below.
 - **`Text`** gives what the cell shows, by the number formats below. It stops the run for any other format, for one
   that fills its cell (`* `, as Excel's accounting formats have), and wherever the column's width would decide what
   shows: Excel rounds a number that does not fit, or shows `####`. So it does for a number whose font, alignment or
@@ -211,11 +214,37 @@ formats, protection, fills, cuts, `RemoveDuplicates` and worksheet functions lis
 - **A copy of a filtered range** takes only the rows the filter shows, and pastes their values and formats: a formula
   is pasted as its value, as Excel pastes it. So does a copy of several areas (below).
 
-Not modelled: `Range.Delete` and `Range.Insert` (moving cells would have to move every reference to them),
-`Sheets.Add`, `Workbooks.Add`, `Workbooks.Open`, `Workbook.SaveAs`,
-`Workbook.Close`, `Application.Run`, formats other than number formats and `Locked` (`Font`, `Interior`, `Borders`,
-`ColumnWidth`: never read, and set only when the run passes over them, below), `PageSetup`, charts, pivot tables,
-shapes and comments.
+Not modelled: `Sheets.Add`, `Workbooks.Add`, `Workbooks.Open`, `Workbook.SaveAs`, `Workbook.Close`,
+`Application.Run`, formats other than number formats and `Locked` (`Font`, `Interior`, `Borders`, `ColumnWidth`: never
+read, and set only when the run passes over them, below), `PageSetup`, charts, pivot tables, shapes and comments.
+
+## Rows, columns and cells put in and taken out
+
+- **`Range.Insert`** and **`Range.Delete`** take whole rows, whole columns or cells, of one area or several (areas that
+  overlap are error 1004). `Shift` says which way cells move; whole rows and columns go their own way whatever it says.
+  Left out, cells move the way there is something to move. Where that is both ways, a range with more rows than columns
+  moves cells to the side, another up or down; where it is neither, `Delete` goes to the side and `Insert` down.
+- **What follows the cells**: references to them in the formulas of every sheet, in defined names and in the ranges
+  the macro holds in variables. A range loses the rows deleted inside it and gains the rows inserted inside it; an
+  insert at its first row moves it, and one just below its last does not stretch it. A reference to cells that are gone
+  is `#REF!`. Merged areas, the filter's range, tables, spills, and what is hidden, locked or formatted follow too. A
+  reference held as text (`INDIRECT("A5")`) does not.
+- **New cells** take the number format and lock of the cells before them, or with
+  `CopyOrigin:=xlFormatFromRightOrBelow` of those after them. A new row or column is not hidden.
+- **While a filter hides rows**, `Delete` of rows, or of cells that others close up from below, takes out the whole of
+  each row that is shown, and only those (all of them where none is shown). `Insert` of cells there is error 1004.
+- **What Excel refuses**, with error 1004: pushing cells that hold something off the sheet, moving part of an array
+  formula, deleting a table's header row without the table, and a protected sheet, unless it allows inserting or
+  deleting rows or columns (and, for a delete, none of the cells is locked).
+- **The saved copy** follows: rows and cells with their looks, column widths, conditional formats, validation, links,
+  page breaks, notes, shapes and buttons, charts' and pivot tables' sources, sparklines.
+- **What stops the run**: `Insert` while cells are copied (Excel puts those cells in), part of a merged area moved
+  while `DisplayAlerts` is on (Excel asks), whole rows or columns together with other cells, cells that move part of
+  a table, a new column in a table or a new row in one with a calculated column, a deleted total row, a filtered
+  table, and a workbook with a formula over a range of sheets (`=SUM(Jan:Dec!A1)`) or a name that is partly relative.
+- **What stops the save**: a data table, an embedded object whose cells were deleted, a rule that reads the cell to its
+  left where the change splits it, overlapping conditional formats where it is not known which Excel would let win, and
+  any part of the file that names the cells moved and that MacroPress does not know.
 
 ## Find and Replace
 
@@ -268,7 +297,8 @@ shapes and comments.
   every shape tried: taken from the last cell back to the first, each joining the area it makes a rectangle with that
   has been there longest, then ordered by their last row. None found is error 1004, as is any `SpecialCells` on a
   protected sheet. **The last cell** is the last row and the last column in use, each on its own; it stays where
-  cells were cleared until `UsedRange` is read, and on a hidden row it is the row above. Comments, validation and
+  cells were cleared until `UsedRange` is read, and passes over hidden rows and columns to one shown before them
+  (after them, where all before are hidden); in a merged area it is the whole area. Comments, validation and
   conditional formats, a `Value` other than those kinds, and blanks while the last cell is still where cleared cells
   were, stop the run; so do merged cells, array formulas and spilled arrays in the range.
 - **From VBA**, `SUM`, `COUNT`, `COUNTA`, `AVERAGE`, `MAX` and `MIN` take a range of several areas as its areas given
@@ -322,7 +352,10 @@ number formats, not the look Excel would give it.
   `Text` stops for a number whose font, alignment or column width changed, where Excel may show `##`.
 - **`AutoFit`**, which needs no switch, is for rows or columns (`Range("A1").AutoFit` is error 1004) and changes no
   width or height, but shows hidden rows and columns again (not rows a filter hides). A row hidden by hand counts in
-  `UsedRange`, as in Excel, and `Range("A1:B3").Columns(2)` is one column.
+  `UsedRange`, as in Excel, and so does a column once a macro hides it, shown again or not, where its width is
+  another than the sheet's last column's. (With every column given a width, and those to the last hidden, `UsedRange`
+  stops in the cases where Excel's answer follows no rule found.)
+  `Range("A1:B3").Columns(2)` is one column.
 
 ## Formulas
 
@@ -358,9 +391,12 @@ and dynamic arrays that spill (`=A1:A5*2`, `FILTER`, `SORT`, `SEQUENCE`) are all
 - In a formula written with `Formula` (or `Value`), a range where one value is wanted (in arithmetic, or given to a
   function such as `ROUND` or `LEN`) gives the cell in the formula's own row, or column, and `#VALUE!` where the range
   passes the formula by: `=SUM(A1:A5*2)` in row 2 is `A2*2`. A range given to a function that takes a reference
-  (`SUM`, `MAX`, `COUNT`, `AND`, `CONCAT`) is taken whole; `SUMPRODUCT` works on arrays whatever the formula. An array
-  constant stays an array (`=SUM(A1:A5*{1,2})` in row 3 is 9), and a formula that ends on an array shows its first
-  value (`=ROW(A2:A4)` is 2).
+  (`SUM`, `MAX`, `COUNT`, `AND`, `CONCAT`) is taken whole; `SUMPRODUCT` works on arrays whatever the formula, but what
+  `IF`, `IFS`, `CHOOSE`, `SWITCH`, `IFERROR` and `IFNA` choose by, the value `VLOOKUP`, `HLOOKUP` and `XLOOKUP` look
+  up, and `INDEX`'s row and column are one value even there: `=SUMPRODUCT(IF(A1:A5>1,1,0))` in row 2 is 0 or 1. An
+  array constant stays an array (`=SUM(A1:A5*{1,2})` in row 3 is 9), but a name that stands for one gives its first
+  value where one is wanted (`=SUM(List*2)`), and a formula that ends on an array shows its first value
+  (`=ROW(A2:A4)` is 2).
 - In a formula written with `Formula2` every range is taken whole, operators and functions work value by value, and
   the result spills; `@` takes one value, as in Excel. A single row or column goes with every row or column of the
   other side, and past the end of a shorter one the value is `#N/A`.
@@ -397,10 +433,15 @@ and dynamic arrays that spill (`=A1:A5*2`, `FILTER`, `SORT`, `SEQUENCE`) are all
 - `INDEX`, `LOOKUP`, `XLOOKUP` and `XMATCH` work an expression they are given out whole in any formula
   (`MATCH(1, INDEX((A1:A9="x")*(B1:B9="y"), 0), 0)`); `MATCH` and `VLOOKUP` take one cell of a range there, as Excel
   does without Ctrl+Shift+Enter, and `CHOOSE` with an array (`CHOOSE({1,2}, B:B, A:A)`) puts its ranges side by side.
+- `OFFSET` and `INDIRECT` of an array (`INDIRECT("A"&{1,2,3})`), which is cells for each of its values, stop the run.
 - `OFFSET` and `INDIRECT` are worked out again on every change, as in Excel; `INDIRECT` reads A1 or R1C1 text, a
   sheet's name and defined names, and its text naming nothing is `#REF!`. `INDIRECT` to another workbook stops the
   run: whether Excel has it open is not known. A wrong number of arguments, or a constant where `OFFSET` wants a
   reference, is refused as Excel refuses it (error 1004 as the formula is written).
+- **Defined names that are formulas** (`OFFSET(Data!$A$1,0,0,Data!$C$1,1)`, `Data!$A$1:INDEX(Data!$A:$A,Data!$C$1)`,
+  `SUM(...)`, a constant such as `0.2`) are worked out where they are used, as array formulas are, and again on every
+  change. One that comes to cells is a range to formulas, `Range("Name")` and `RefersToRange`; any other names no cells
+  (error 1004), and to `INDIRECT` neither does. A name with a relative reference, or of several areas, stops the run.
 - **The text of a formula** is kept as Excel keeps what is typed: its functions' names and its references in
   capitals, a sheet's name as the sheet has it (quoted where it could be read as a cell, `'AR2'!A1`), numbers as Excel
   writes them, and no space before a comma. `Formula2` shows a formula written with `Formula` with `@` where it takes

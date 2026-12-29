@@ -2,6 +2,7 @@
 
 import math
 import re
+from bisect import bisect_left
 
 from .. import formula as fx
 from ..errors import VBANotImplemented, VBARuntimeError
@@ -18,8 +19,10 @@ from .addresses import col_letters, has_relative_reference
 from .constants import MAX_COL, MAX_ROW, PENDING
 from .protection import BookProtection, Password, check_password
 from .sheet import Sheet
+from .shifting import Gone, followed
 from .storage import Cell
 
+_PLACED = re.compile(r"(?i)\b(?:ROW|COLUMN)\(")
 _TOTALS = re.compile(r"(?i)\b(?:_xlfn\.)?(?:SUBTOTAL|AGGREGATE)\(")
 
 # ---------------------------------------------------------------------------
@@ -46,11 +49,18 @@ def _holds_something(cell):
 
 
 class FormulaInfo:
-    __slots__ = ("sheet", "r", "c", "text", "dynamic", "ast", "precedents", "error", "volatile")
+    """A formula, parsed, and the cells it reads. ast: None for one that cannot be read (error), or whose text has
+    changed since it was parsed; placed: whether it calls ROW or COLUMN; beyond: whether it reads cells that are not
+    those its text names (SUMIF's sum range, a table's column); single: whether it takes the one cell of a range beside
+    it, once known."""
+
+    __slots__ = ("sheet", "r", "c", "text", "dynamic", "ast", "precedents", "error", "volatile", "placed", "beyond",
+                 "single")  # fmt: skip
 
     def __init__(self, sheet, r, c, text, dynamic):
         self.sheet, self.r, self.c, self.text, self.dynamic = sheet, r, c, text, dynamic
         self.ast, self.precedents, self.error, self.volatile = None, None, None, False
+        self.placed, self.beyond, self.single = bool(_PLACED.search(text)), False, None
 
 
 class Readers:
@@ -108,8 +118,10 @@ class Book(VBAObject):
     def __init__(self, name="Book1"):
         self.name = name
         self.sheets = []
-        self.names = {}  # lower name -> list of (scope sheet name or None, refers_to)
+        self._gone = None  # rows deleted one after another (Gone) that formulas and names are yet to follow
+        self._names = {}  # see names
         self.named_lambdas = {}  # a defined name's LAMBDA, by the text it refers to, as worked out once
+        self.named_formulas = {}  # a defined name's formula, parsed, by its text; None for one that names cells
         self.tables = {}  # lower name -> Table
         self.date1904 = False
         self.manual = False  # the calculation mode the file was saved in
@@ -117,6 +129,7 @@ class Book(VBAObject):
         self.protection_read = None  # the protection the file had, kept as it was if a macro gives it back
         self.seed = b""  # what a new password's salt is made from: the file's own bytes, so a run can be repeated
         self.moves = []  # cells cut and pasted: (sheet name, rect, sheet name, rect), for the save to check
+        self.shifts = []  # cells put in, taken out (sheet, Shift or Gone, below) or cut (None, a move, False), in order
         self.calc_on_save = True
         self.active = None
         self.selected = []
@@ -142,9 +155,20 @@ class Book(VBAObject):
         book.selected = [book.sheets[0]]
         return book
 
+    @property
+    def names(self):
+        """The defined names: lower-case name -> list of (scope: a sheet's name, or None; what it refers to)."""
+        self.settle()
+        return self._names
+
+    @names.setter
+    def names(self, names):
+        self._names = names
+
     # --- keeping formulas current: Excel's automatic calculation, done when a value is next read ---
     def _formulas(self):
         """Every formula in the book, parsed once, with the cells it reads."""
+        self.settle()
         if self.formula_index is None:
             self.formula_index, self._by_sheet, self._readers, self._always = {}, {}, {}, set()
             self._totals = set()
@@ -164,7 +188,13 @@ class Book(VBAObject):
             if (r, c) in sheet.array_cells and sheet.array_cells[(r, c)] != (r, c, r, c):
                 raise VBANotImplemented("an array formula entered over several cells")
             info.ast = fx.parse(text)
-            info.precedents = self._precedents(sheet, fx.references(info.ast), info.ast)
+            nodes = fx.references(info.ast)
+            named = self._precedents(sheet, nodes)
+            beyond = fx.unnamed_reads(
+                info.ast, fx.Evaluator(self, sheet, None).rect_of
+            )  # None: known only as it is worked out
+            info.precedents = None if beyond is None else named + beyond
+            info.beyond = bool(beyond) or any(self._of_table(node, sheet) for node in nodes)
             info.volatile = bool(VOLATILE & fx.function_names(info.ast))
         except VBANotImplemented as err:  # not evaluated: it keeps its saved value until a cell it reads changes
             info.error, info.precedents = str(err), self._named_precedents(sheet, text)
@@ -178,21 +208,22 @@ class Book(VBAObject):
             self._watch(key)
         return info
 
-    def _precedents(self, sheet, nodes, tree=None):
-        """The rectangles a formula reads, from its ref and name nodes; one that is #REF! or #NAME? reads nothing.
-        With the formula's tree, also what it reads past the references it names (SUMIF's sum range, A1:INDEX(...));
-        None where that is known only as it is worked out."""
-        ev = self._evaluator(sheet)
+    def _of_table(self, node, sheet):
+        """Whether a formula's name node is a table's, or a name for one."""
+        if node[0] != "name" or "[" in node[1]:
+            return node[0] == "name"
+        return node[1].lower() in self.tables or any("[" in ref for _, ref in self.names.get(node[1].lower(), ()))
+
+    def _precedents(self, sheet, nodes):
+        """The rectangles a formula reads, from its ref and name nodes; one that is #REF! or #NAME? reads nothing."""
+        ev = fx.Evaluator(self, sheet, None)  # which names cells, and reads none
         rects = []
         for node in nodes:
             try:
                 rects.append(ev.rect_of(node))
             except fx._Err:
                 pass  # a #REF! or #NAME? reference reads no cells
-        if tree is None:
-            return rects
-        beyond = fx.unnamed_reads(tree, ev.rect_of)
-        return None if beyond is None else rects + beyond
+        return rects
 
     def _named_precedents(self, sheet, text):
         """For a formula the evaluator cannot read: the rectangles its text names, or None when it can read cells it
@@ -260,7 +291,7 @@ class Book(VBAObject):
             if info is None or key in self.dirty or key in self.stale:
                 continue
             if info.precedents is None or any(p[0] is sheet for p in info.precedents):
-                self.cells_changed(*self._stale(key))
+                self._spread([self._stale(key)])
 
     def _manual(self):
         return self.app is not None and self.app.settings.get("calculation") == -4135
@@ -285,6 +316,7 @@ class Book(VBAObject):
         keys = self._by_sheet.get(sheet)
         if not keys:
             return
+        r1, r2 = self._numbered(sheet, r1, r2)
         if (r2 - r1 + 1) * (c2 - c1 + 1) <= len(keys):
             found = [(sheet, r, c) for r in range(r1, r2 + 1) for c in range(c1, c2 + 1) if (sheet, r, c) in keys]
         else:
@@ -318,9 +350,14 @@ class Book(VBAObject):
                 anchor = owned.pop(cell)  # written over: the formula must spill again (#SPILL!)
                 if (sheet,) + anchor in self.formula_index:
                     self._stale((sheet,) + anchor)
-        if not self._formulas():
-            return
-        todo = [(sheet, r1, c1, r2, c2)]
+        if self.formula_index is None:
+            self._formulas()
+        if self.formula_index:
+            r1, r2 = self._numbered(sheet, r1, r2)
+            self._spread([(sheet, r1, c1, r2, c2)])
+
+    def _spread(self, todo):
+        """The formulas that read these cells (sheet, r1, c1, r2, c2), and those that read them, are stale."""
         while todo:
             s, a1, b1, a2, b2 = todo.pop()
             # formulas that recalculate on every change (OFFSET, INDIRECT) or read cells no one can name: a change a
@@ -342,7 +379,8 @@ class Book(VBAObject):
         the value it has until the next calculation. Returns the cells its own value fills."""
         s, r, c = key
         self._unwatch(key)
-        cell = s.rows.get(r, {}).get(c)
+        row = self._gone.now(r) if self._gone is not None and self._gone.sheet is s else r
+        cell = s.rows.get(row, {}).get(c)
         if self._manual() and not self._calculating and cell is not None and cell.value is not PENDING:
             self.stale.add(key)
             self.app.note("CALC-MANUAL")
@@ -353,6 +391,9 @@ class Book(VBAObject):
     def refresh(self, sheet, spills_only=False):
         """Before cells of `sheet` are read: calculate its stale formulas (what Excel shows by then). With spills_only,
         only its stale dynamic arrays: their spills are what decides which cells the sheet uses."""
+        if spills_only and not self._dirty_spills.get(sheet):
+            return
+        self.settle()
         for key in list((self._dirty_spills if spills_only else self._dirty_on).get(sheet, ())):
             if key not in self._evaluating:
                 self.evaluate(key)
@@ -360,6 +401,11 @@ class Book(VBAObject):
     def refresh_cell(self, sheet, r, c):
         """Before one cell is read: calculate its formula if stale, or the stale array formula whose value it shows,
         and any stale dynamic array that may fill it."""
+        if self._gone is not None:
+            if (sheet, self._numbered(sheet, r, r)[0], c) not in self.dirty and not self._dirty_spills.get(sheet):
+                if (r, c) not in sheet.spill_owner:
+                    return
+            self.settle()
         key = (sheet, *sheet.spill_owner.get((r, c), (r, c)))
         if key in self.dirty and key not in self._evaluating:
             self.evaluate(key)
@@ -369,6 +415,7 @@ class Book(VBAObject):
 
     def recalc_all(self):
         """Calculate every formula whose inputs changed: Calculate, a save, or leaving manual calculation."""
+        self.settle()
         for key in list(self.stale):
             self._mark(key)
         self.stale.clear()
@@ -406,6 +453,8 @@ class Book(VBAObject):
                 try:
                     sheet, r, c = key
                     arrays = info.dynamic or (r, c) in sheet.array_cells  # Formula2, or Ctrl+Shift+Enter
+                    if info.ast is None:
+                        info.ast = fx.parse(info.text)
                     result = self._evaluator(sheet, (r, c), arrays).run(info.ast)
                 except VBANotImplemented as err:
                     result = PENDING
@@ -421,6 +470,177 @@ class Book(VBAObject):
             self._storing = False
         if key in self.formula_index and key not in self.dirty:
             self._watch(key)
+
+    # --- cells put in and taken out (see shifting.py): formulas and names follow the cells they read ---
+    def settle(self):
+        """Have the formulas and names follow the rows deleted since they last did."""
+        if self._gone is not None:
+            gone, self._gone = self._gone, None
+            self.follow(gone.sheet, gone)
+
+    def _numbered(self, sheet, r1, r2):
+        """Rows of the sheet by the numbers its formulas are still kept under, while some deleted are not settled."""
+        if self._gone is None or self._gone.sheet is not sheet:
+            return r1, r2
+        return self._gone.was(r1), self._gone.was(r2)
+
+    def start_gone(self, sheet, shift):
+        """Whether a change can wait, with others like it, for the formulas to follow all at once: whole rows deleted,
+        in a sheet with no array formula. Called before the change is made; every other one is followed at once."""
+        if not (shift.deleted and shift.down and shift.whole) or shift.hi == MAX_ROW:
+            waits = False
+        else:
+            waits = not (sheet.spills or sheet.array_cells)
+        if waits and self._gone is not None and self._gone.sheet is sheet:
+            return True
+        self._formulas()
+        if waits:
+            gone = Gone(sheet)
+            gone.placed = self._placed_on(sheet)  # may work a formula out, which makes every change that waits
+            self._gone = gone
+        return waits
+
+    def _placed_on(self, sheet):
+        """[(row, n, key)] of the formulas whose value turns on where they, or cells of the sheet they read, are: a
+        row deleted above that row changes it."""
+        found = []
+        for n, (key, info) in enumerate(self.formula_index.items()):
+            reads = info.precedents or ()
+            if info.placed or (key[0] is sheet and any(p[0] is not sheet for p in reads) and self._takes_one(info)):
+                rows = [p[3] for p in reads if p[0] is sheet] + ([key[1]] if key[0] is sheet else [])
+                if rows and key not in self.dirty and key not in self.stale:
+                    found.append((max(rows), n, key))
+        return sorted(found, key=lambda x: x[:2])
+
+    def _takes_one(self, info):
+        """Whether the formula takes, of a range it reads, the one cell in its own row or column."""
+        if info.single is None:
+            many = any(p[1:3] != p[3:] for p in info.precedents or ())
+            try:
+                info.single = many and not info.dynamic and fx.needs_arrays(
+                    fx.display_syntax(info.text), fx.ref_size(self, info.sheet)
+                )  # fmt: skip
+            except VBANotImplemented:
+                info.single = True
+        return info.single
+
+    def rows_gone(self, sheet, shift):
+        """Rows the formulas are to follow later (start_gone) are about to go: their own formulas go now, and those
+        that read them are stale."""
+        gone, index = self._gone, self.formula_index
+        span = range(shift.lo, shift.hi + 1)
+        for r in span if len(span) < len(sheet.rows) else [r for r in sheet.rows if r in span]:
+            for c, cell in (sheet.rows.get(r) or {}).items():
+                if cell.formula is not None:
+                    key = (sheet, gone.was(r), c)
+                    self._unmark(key)
+                    self._unregister(key)
+        first, last = gone.add(shift.lo, shift.hi)
+        at = bisect_left(gone.placed, first, key=lambda x: x[0])
+        placed = [key for _, _, key in gone.placed[at:] if key in index]
+        del gone.placed[at:]
+        placed = [key for key in placed if key not in self.dirty and key not in self.stale]
+        self._spread([(sheet, first, 1, last, MAX_COL), *(self._stale(key) for key in placed)])
+
+    def follow(self, sheet, mover):
+        """Cells of the sheet were put in or taken out (mover, a Shift or a Gone; the sheet's own cells have moved):
+        the names and the formulas name the cells where they are now, and the formulas that may read something else
+        than they did are stale."""
+        find = self.find_sheet
+        self._names = {
+            key: [(scope, followed(ref, None, sheet, mover, find)) for scope, ref in refs]
+            for key, refs in self._names.items()
+        }
+        index, touched, changed = self.formula_index, [], []
+        for key, info in index.items():
+            s, r, c = key
+            at = mover.cell(r, c) if s is sheet else (r, c)
+            reads, alters = info.precedents, False
+            if reads is not None:
+                reads = []
+                for p in info.precedents:
+                    now = mover.moved(p[1:]) if p[0] is sheet else p[1:]
+                    if now is None:
+                        alters = True
+                        continue
+                    reads.append((p[0], *now))
+                    size = (p[3] - p[1], p[4] - p[2])
+                    if size != (now[2] - now[0], now[3] - now[1]) or (p[0] is sheet and mover.changes(p[1:])):
+                        alters = True
+                    elif size != (0, 0) and not (mover.whole and p[0] is s):
+                        if (now[0] - p[1], now[1] - p[2]) != (at[0] - r, at[1] - c) and self._takes_one(info):
+                            alters = True  # it takes the cell beside it of a range that is no longer beside it
+            text = info.text
+            if info.precedents is None or alters or reads != info.precedents:
+                text = followed(text, s, sheet, mover, find)
+            if at != (r, c) or text != info.text or reads != info.precedents or info.beyond:
+                touched.append((key, info, (s, *at), text, reads))
+                alters = alters or info.placed
+            if alters:
+                changed.append((s, *at))
+        waiting = [(key in self.dirty, key in self.stale, key in self._totals) for key, *_ in touched]
+        for key, *_ in touched:
+            self._unmark(key)
+            self._unregister(key)
+        for (_, info, now, text, reads), (dirty, stale, total) in zip(touched, waiting, strict=True):
+            s, r, c = now
+            if text != info.text:
+                s.rows[r][c].formula = text
+                s.changed = True
+            if stale:
+                self.stale.add(now)
+            if info.beyond:
+                if self._register(s, r, c, text, info.dynamic, dirty).precedents != reads:
+                    changed.append(now)
+                continue
+            if text != info.text:
+                info.ast = info.single = None
+            info.r, info.c, info.text, info.precedents = r, c, text, reads
+            index[now] = info
+            self._by_sheet.setdefault(s, set()).add(now)
+            if total:
+                self._totals.add(now)
+            if dirty:
+                self._mark(now)
+            elif not stale:
+                self._watch(now)
+        self._spread([self._stale(key) for key in changed if key not in self.dirty and key not in self.stale])
+        self._spread([(sheet, 0, 0, 0, 0)])  # and those that read cells no one can name
+
+    def note_move(self, move):
+        """Keep cells cut and pasted for the save, with its place among the cells put in and taken out."""
+        self.moves.append(move)
+        self.shifts.append((None, move, False))
+
+    def note_shift(self, sheet, shift, below):
+        """Keep the change for the save, which makes it again in the file; rows deleted one after another as one."""
+        if shift.deleted and shift.down and shift.whole and shift.hi < MAX_ROW:
+            if not self.shifts or not isinstance(self.shifts[-1][1], Gone) or self.shifts[-1][0] is not sheet:
+                self.shifts.append((sheet, Gone(sheet), False))
+            self.shifts[-1][1].add(shift.lo, shift.hi)
+        else:
+            self.shifts.append((sheet, shift, below))
+
+    def lift_spill(self, sheet, anchor):
+        """A dynamic array's values are taken off the sheet; its formula stays, to spill again (spill_again)."""
+        self._drop_spill(sheet, anchor)
+        sheet.spills[anchor] = (*anchor, *anchor)
+
+    def spill_again(self, sheet, anchors):
+        keys = [(sheet, *at) for at in anchors]
+        self._spread([self._stale(k) for k in keys if k in self.formula_index and k not in self.dirty])
+
+    def rewrite(self, change):
+        """Give every formula and name the text `change` makes of its own."""
+        self._formulas()
+        for (s, r, c), info in list(self.formula_index.items()):
+            text = change(info.text)
+            if text != info.text:
+                s.rows[r][c].formula = text
+                s.changed = True
+                self._register(s, r, c, text, info.dynamic, dirty=False)
+                self._spread([self._stale((s, r, c))])
+        self._names = {key: [(scope, change(ref)) for scope, ref in refs] for key, refs in self._names.items()}
 
     def formula_cells(self, sheet, r1, c1, r2, c2):
         """The cells of a rectangle as a formula reads them (fx.Array), current: for a worksheet function VBA calls."""
@@ -643,6 +863,7 @@ class Book(VBAObject):
 
     def rename_sheet(self, sheet, new):
         """The sheet takes a new name, and the formulas and defined names that refer to it take it too, as in Excel."""
+        self.settle()
         renamed = {sheet.name.lower(): new}
         old = sheet.name
         sheet.name = new

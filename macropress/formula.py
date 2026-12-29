@@ -23,7 +23,7 @@ _TOKEN = re.compile(
     r"""
  (?P<ws>\s+)
 |(?P<str>"(?:[^"]|"")*")
-|(?P<err>\#(?:N/A|REF!|DIV/0!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!))
+|(?P<err>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\#REF!|\#(?:N/A|DIV/0!|VALUE!|NAME\?|NUM!|NULL!|SPILL!|CALC!))
 |(?P<ref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?[A-Za-z]{1,3}\$?\d+(?::\$?[A-Za-z]{1,3}\$?\d+)?(?![\w(\[]))
 |(?P<colref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?[A-Za-z]{1,3}:\$?[A-Za-z]{1,3}(?![\w(]))
 |(?P<rowref>(?:(?:'(?:[^']|'')+'|[A-Za-z_][\w.]*)!)?\$?\d+:\$?\d+(?![\w(]))
@@ -56,6 +56,11 @@ def area_in_order(area):
 # Text no token reads that holds no reference either: a [table column] or [other workbook], and a 'quoted sheet' name
 # before a defined name. Taken whole, no part of it is ever read as a reference.
 _OPAQUE = re.compile(r"\[(?:[^\[\]]|\[[^\]]*\])*\]|'(?:[^']|'')*'")
+
+
+def _error(text):
+    """The error a piece of a formula is: Sheet1!#REF!, a reference whose cells were deleted, is #REF!."""
+    return XLError(text[text.rindex("#") :])
 
 
 def pieces(text):
@@ -308,6 +313,19 @@ _MANY_RESULTS = {"INDEX", "IF", "ROW", "COLUMN", "OFFSET", "INDIRECT", "CHOOSE",
 _FIRST_OF = {"FILTER", "TAKE", "SEQUENCE", "TEXTSPLIT"}
 
 
+def _takes_one(name, i):
+    """Whether argument i of a function is one value even inside SUMPRODUCT, or another function that works its
+    arguments out as arrays, in a formula that is not a dynamic array itself: what IF and its like choose by, the
+    value VLOOKUP looks up, INDEX's row and column. SUMPRODUCT(IF(A1:A3>1,1,0)) reads one cell (recorded)."""
+    if name in ("IF", "CHOOSE", "VLOOKUP", "HLOOKUP", "XLOOKUP"):
+        return i == 0
+    if name == "SWITCH":
+        return i == 0 or i % 2 == 1
+    if name == "IFS":
+        return i % 2 == 0
+    return name in ("IFERROR", "IFNA") or (name == "INDEX" and i > 0)
+
+
 class _Unsure(Exception):
     pass
 
@@ -343,6 +361,8 @@ def _implicit(tree, spans, size, top="top"):
     def _func_many(node):
         name, args = node[1], node[2]
         if name == "INDEX":  # a row or column of 0, or left empty, takes all of them; an array worked out may be any
+            if args and args[0][0] == "func" and args[0][1] == "IF":
+                raise _Unsure
             if args and args[0][0] not in ("ref", "name"):
                 return True
             numbers = [a for a in args[1:3] if a[0] != "missing"]
@@ -359,7 +379,7 @@ def _implicit(tree, spans, size, top="top"):
             rows, cols = size(args[0])
             return (rows if name == "ROW" else cols) > 1
         if name in ("XLOOKUP", "LOOKUP"):
-            if _arrayish(args[0]):
+            if _arrayish(args[0]) or (name == "XLOOKUP" and any(a[0] not in ("ref", "name") for a in args[1:3])):
                 raise _Unsure
             return False
         if name == "CHOOSE":  # an index from a range is one value; an array constant picks many
@@ -382,11 +402,12 @@ def _implicit(tree, spans, size, top="top"):
         return False
 
     def walk(node, place):
-        """place: top (what the formula ends on), value (a function's argument that wants one value), operand (an
-        operator's), ref (taken whole), array (worked out as an array)."""
+        """place: top (what the formula ends on), value (a function's argument that wants one value), held (the same,
+        in a function whose result is taken whole: SUM(ABS({1,-2})) goes through the array), operand (an operator's),
+        ref (taken whole), array (worked out as an array)."""
         kind = node[0]
         if kind in ("ref", "name", "range"):
-            if place in ("top", "value", "operand") and (kind == "range" or size(node) != (1, 1)):
+            if place in ("top", "value", "held", "operand") and (kind == "range" or size(node) != (1, 1)):
                 sites.append(node)
             return
         if kind == "array":  # an array stays one, but where one value is wanted it is shown with @ (=ROUND(@{1,2},0))
@@ -394,7 +415,7 @@ def _implicit(tree, spans, size, top="top"):
                 sites.append(node)
             return
         if kind in ("neg", "pct", "paren"):
-            return walk(node[1], "operand" if place in ("top", "value") and kind != "paren" else place)
+            return walk(node[1], "operand" if place != "array" and kind != "paren" else place)
         if kind == "at":
             return
         if kind in ("call", "opt"):
@@ -403,13 +424,14 @@ def _implicit(tree, spans, size, top="top"):
             inner = "array" if place == "array" else "operand"
             walk(node[2], inner)
             walk(node[3], inner)
-            if place in ("top", "value", "operand") and (_arrayish(node[2]) or _arrayish(node[3])):
+            if place in ("top", "value", "held", "operand") and (_arrayish(node[2]) or _arrayish(node[3])):
                 raise _Unsure
             return
         if kind == "func":
             name, args = node[1], node[2]
-            if place in ("top", "value", "operand") and _func_many(node):
-                if place == "value" or name not in (
+            one = "value" if place in ("top", "value") else "held"
+            if place in ("top", "value", "held", "operand") and _func_many(node):
+                if place in ("value", "held") or name not in (
                     "INDEX",
                     "IF",
                     "ROW",
@@ -423,11 +445,11 @@ def _implicit(tree, spans, size, top="top"):
                 sites.append(node)
                 place = "ref"  # under the @, what it hands back is taken whole
             if place == "array" or name == "SUMPRODUCT":
-                for a in args:
-                    walk(a, "array")
+                for i, a in enumerate(args):
+                    walk(a, "held" if _takes_one(name, i) else "array")
                 return
             if name == "IF":
-                walk(args[0], "value")
+                walk(args[0], one)
                 for a in args[1:3]:
                     walk(a, place if place in ("ref", "array") else "ref")
                 return
@@ -437,7 +459,7 @@ def _implicit(tree, spans, size, top="top"):
                         walk(a, "array")
                     return
                 if args:
-                    walk(args[0], "value")
+                    walk(args[0], one)
                 for a in args[1:]:
                     walk(a, place if place in ("ref", "array") else "ref")
                 return
@@ -452,7 +474,7 @@ def _implicit(tree, spans, size, top="top"):
                     letter = "r" if a[0] in ("ref", "name", "range") else "v"
                 elif letter == "o":
                     letter = "v"
-                walk(a, "value" if letter == "v" else "array" if letter == "a" else "ref")
+                walk(a, one if letter == "v" else "array" if letter == "a" else "ref")
             return
 
     walk(tree, top)
@@ -464,6 +486,11 @@ def ref_size(book, sheet):
     ev = Evaluator(book, sheet, None)
 
     def size(node):
+        named = ev.named_formula(node)
+        if named is not None:
+            if named[0] in ("num", "str", "bool"):
+                return (1, 1)
+            raise _Unsure  # how large what it comes to is, is known only as it is worked out
         try:
             _, r1, c1, r2, c2 = ev.rect_of(node)
         except _Err:
@@ -665,7 +692,7 @@ class Parser:
             elif kind == "name" and val.upper() in ("TRUE", "FALSE"):
                 row.append(val.upper() == "TRUE")
             elif kind == "err":
-                row.append(XLError(val))
+                row.append(_error(val))
             else:
                 raise _bad_array(self.text)
             kind, val = self.take()
@@ -692,7 +719,7 @@ class Parser:
         if kind == "str":
             return ("str", val[1:-1].replace('""', '"'))
         if kind == "err":
-            return ("err", XLError(val))
+            return ("err", _error(val))
         if kind in REFERENCE_KINDS:
             return ("ref", val)
         if kind == "func":
@@ -945,8 +972,8 @@ class _Err(Exception):
 
 
 class _NotCells(_Err):
-    """A name that stands for a LAMBDA, where cells are wanted: it reads none, and what its LAMBDA reads is known only
-    as it is worked out."""
+    """A name that stands for a LAMBDA or another formula, where the cells it names are wanted: what it reads is known
+    only as it is worked out."""
 
 
 def type_rank(v):
@@ -1054,8 +1081,8 @@ def rename_sheets(text, renamed):
     Excel rewrites them; all in one pass, so two sheets can swap names."""
     out = []
     for kind, piece in pieces(text):
-        if kind in REFERENCE_KINDS and "!" in piece:
-            sheet, area = ref_parts(piece)
+        if kind in (*REFERENCE_KINDS, "err") and "!" in piece[:-1]:
+            sheet, area = ref_parts(piece) if kind != "err" else (ref_parts(piece[:-5] + "A1")[0], "#REF!")
             if sheet.lower() in renamed:
                 piece = f"{sheet_ref(renamed[sheet.lower()])}!{area}"
         out.append(piece)
@@ -1093,7 +1120,7 @@ def _many(v):
     return isinstance(v, Array) and v.extent != (1, 1)
 
 
-def _each(fn, operands):
+def each_value(fn, operands):
     """fn worked out value by value over arrays, as Excel works an operator out over them: a single value goes with
     every value of the other, a single row with every row and a single column with every column; past the end of
     a shorter one the value is #N/A. An error stays in its place. The rows past every array's data are alike, and
@@ -1148,7 +1175,7 @@ class Evaluator:
         self.read = read  # read(sheet, r, c) -> value (refreshing a stale formula first)
         self.read_rows = read_rows  # read_rows(sheet, r1, c1, r2, c2) -> a block's rows at once; None: one by one
         self.cell = cell
-        self.arrays = arrays
+        self.arrays = self.dynamic = arrays  # arrays: also while an argument is worked out as an array (see whole)
         self.areas = {}  # the range arguments of SUMIF and the like, read once: id(node) -> Array
         self.scope = {}  # the names LET and LAMBDA bind where the formula is being worked out (see _param_key)
         self.depth = 0  # LAMBDAs called and not yet worked out
@@ -1156,9 +1183,9 @@ class Evaluator:
     def run(self, node):
         try:
             if node[0] == "bin" and node[1] in ("+", "-"):  # the formula ends on a sum: see snap_add
-                a, b = self.operand(node[2]), self.operand(node[3])
+                a, b = self.side(node[2]), self.side(node[3])
                 if _many(a) or _many(b):
-                    return _each(lambda x, y, op=node[1]: _sum_end(op, x, y), [a, b])
+                    return each_value(lambda x, y, op=node[1]: _sum_end(op, x, y), [a, b])
                 return _sum_end(node[1], single(a), single(b))
             v = self.ev(node)
             return XLError("#CALC!") if isinstance(v, Lambda) else v
@@ -1204,11 +1231,15 @@ class Evaluator:
         if m and m.group(1).lower() in self.book.tables:
             r = self.sheet.table_range(self.book.tables[m.group(1).lower()], m.group(2))
             return (r.sheet, r.r1, r.c1, r.r2, r.c2)
+        if self.named_formula(node) is not None:
+            v = self.named(node) if self.read is not None else None
+            if isinstance(v, Array) and v.rect is not None:
+                return v.rect
+            raise _NotCells(XLError("#VALUE!"))
         ref = self.book.resolve_name(name, self.sheet)
         if ref is None:
             raise _Err(XLError("#NAME?"))
-        node2 = ("ref", ref.lstrip("="))
-        return self.rect_of(node2)
+        return self.rect_of(("ref", ref.lstrip("=")))
 
     def _cells_of(self, node):
         """The cells one side of a range names: a reference, or what a function hands back as cells (#VALUE! for a
@@ -1265,6 +1296,32 @@ class Evaluator:
             made = self.book.named_lambdas[text] = f_lambda(Evaluator(self.book, self.sheet, self.read), tree[2])
         return made
 
+    def named_formula(self, node):
+        """The formula, parsed, that a defined name stands for: OFFSET(...), a constant, another name. None for a name
+        of cells, of a table or of a LAMBDA, one LET or LAMBDA binds, and for no name at all."""
+        if node[0] != "name" or "[" in node[1] or self.bound_key(node) is not None:
+            return None
+        text = self.book.resolve_name(node[1], self.sheet) if node[1].lower() in self.book.names else None
+        if text is None or node[1].lower() in self.book.tables or self.named_lambda(node[1]) is not None:
+            return None
+        if text not in self.book.named_formulas:
+            bare = text.lstrip().lstrip("=")
+            plain = bare.lower() in self.book.tables or "[" in bare
+            tree = None if plain else parse("=" + display_syntax(bare))
+            self.book.named_formulas[text] = None if plain or tree[0] in ("ref", "err") else tree
+        return self.book.named_formulas[text]
+
+    NAMES_DEEP = 50  # names that name one another: past this, taken to go round
+
+    def named(self, node):
+        """What a name that is a formula comes to: worked out as an array formula is, wherever it is used, and cells
+        stay the cells they are."""
+        if self.depth >= self.NAMES_DEEP:
+            raise VBANotImplemented(f"the name {node[1]}, by way of more than {self.NAMES_DEEP} other names")
+        ev = Evaluator(self.book, self.sheet, self.read, self.cell, True, self.read_rows)
+        ev.depth = self.depth + 1
+        return ev.keep(self.named_formula(node))
+
     LAMBDA_DEPTH = 200  # Excel goes on to some thousands (5,000 deep, not 10,000: recorded)
 
     def invoke(self, lam, args):
@@ -1301,6 +1358,16 @@ class Evaluator:
             self.scope = saved
             self.depth -= 1
 
+    def side(self, node):
+        """One side of an operator. An error it ends on is its value like any other: the operator reads its left side
+        first, so ="a"*#REF! is #VALUE! (recorded)."""
+        try:
+            return self.operand(node)
+        except _NotCells:
+            raise
+        except _Err as err:
+            return err.err
+
     def ev(self, node):
         kind = node[0]
         if kind in ("num", "str", "bool", "const"):
@@ -1318,6 +1385,9 @@ class Evaluator:
             lam = self.named_lambda(node[1])
             if lam is not None:
                 return lam
+            if self.named_formula(node) is not None:
+                v = self.named(node)
+                return v.cell(0, 0) if isinstance(v, Array) and v.rect is not None and v.extent == (1, 1) else v
         if kind == "call":
             return self.invoke(self.ev(node[1]), node[2])
         if kind == "opt":
@@ -1335,11 +1405,11 @@ class Evaluator:
         if kind in ("neg", "pct"):
             v = self.operand(node[1])
             fn = (lambda x: -num(x)) if kind == "neg" else (lambda x: num(x) / 100)
-            return _each(fn, [v]) if _many(v) else fn(single(v))
+            return each_value(fn, [v]) if _many(v) else fn(single(v))
         if kind == "bin":
-            a, b = self.operand(node[2]), self.operand(node[3])
+            a, b = self.side(node[2]), self.side(node[3])
             if _many(a) or _many(b):
-                return _each(lambda x, y, op=node[1]: _binary(op, x, y), [a, b])
+                return each_value(lambda x, y, op=node[1]: _binary(op, x, y), [a, b])
             return _binary(node[1], single(a), single(b))
         if kind == "func":
             return self.call(node[1], node[2])
@@ -1356,6 +1426,8 @@ class Evaluator:
             return None if v is _OMITTED else v
         if node[0] == "name" and self.named_lambda(node[1]) is not None:
             return self.named_lambda(node[1])
+        if self.named_formula(node) is not None:
+            return self.named(node)
         if node[0] in ("ref", "name", "range"):
             return self.cells(self.rect_of(node))
         return self.ev(node)
@@ -1372,7 +1444,8 @@ class Evaluator:
         while node[0] == "paren":
             node = node[1]
         if node[0] in ("ref", "name", "range"):
-            return self.keep(node)
+            v = self.keep(node)
+            return v if isinstance(v, (Array, Lambda)) else self.array(v)
         return self.array(self.whole(node))
 
     def one(self, v):
@@ -1390,23 +1463,34 @@ class Evaluator:
             return self.read(sheet, r1, c)
         raise _Err(XLError("#VALUE!"))
 
-    def operand(self, node):
+    def operand(self, node, alone=False):
         """What an operator or a function that wants one value works on: in a formula that is not a dynamic array, a
-        range gives one cell (see one); in a dynamic array it is an array. An array stays one either way."""
+        range gives one cell (see one), and a name that stands for an array its first value (recorded: SUM(list*2)
+        doubles the first alone); in a dynamic array both are arrays. An array written there stays one either way.
+        alone: the formula itself must be a dynamic array for that, not an argument in it (see _takes_one)."""
+        if alone and self.arrays and not self.dynamic:
+            self.arrays = False
+            try:
+                return self.operand(node)
+            finally:
+                self.arrays = True
         v = self.ev(node)
-        if isinstance(v, Array) and v.rect is not None and not self.arrays:
+        if isinstance(v, Array) and not self.arrays and (v.rect is not None or self.named_array(node)):
             return self.one(v)
         return v
 
+    def named_array(self, node):
+        while node[0] == "paren":
+            node = node[1]
+        return node[0] == "name" and self.named_formula(node) is not None
+
     def taken_whole(self, node):
-        """A value for a function that came from the Analysis ToolPak (TAKES "w"): in a formula that is not a dynamic
-        array a range is taken whole, and several cells are #VALUE!; an array gives its first value."""
+        """A value for a function that came from the Analysis ToolPak (TAKES "w"): a range is taken whole, and several
+        cells are #VALUE!, in a dynamic array too; an array gives its first value, or in one is gone through."""
         v = self.ev(node)
-        if isinstance(v, Array) and not self.arrays:
-            if v.rect is not None and v.extent != (1, 1):
-                return XLError("#VALUE!")
-            return v.cell(0, 0)
-        return v
+        if isinstance(v, Array) and v.rect is not None and v.extent != (1, 1):
+            return XLError("#VALUE!")
+        return v.cell(0, 0) if isinstance(v, Array) and not self.arrays else v
 
     def whole(self, node):
         """An argument worked out as an array, whatever the formula: SUMPRODUCT's."""
@@ -1434,7 +1518,7 @@ class Evaluator:
             if letter not in "vwo" or a[0] == "missing":
                 continue
             try:
-                v = self.taken_whole(a) if letter == "w" else self.operand(a)
+                v = self.taken_whole(a) if letter == "w" else self.operand(a, _takes_one(name, i))
             except _Err as e:
                 v = e.err
             if letter == "o":
@@ -1446,6 +1530,8 @@ class Evaluator:
                 given[i] = ("const", single(v))
         if not arrays:
             return fn(self, given)
+        if name in ("INDIRECT", "OFFSET"):  # cells for each value: SUMPRODUCT adds none of them up (recorded)
+            raise VBANotImplemented(f"{name} of an array: cells for each of its values")
         order = sorted(arrays)
 
         def each(*values):
@@ -1453,7 +1539,7 @@ class Evaluator:
                 given[i] = ("const", v)
             return fn(self, given)
 
-        return _each(each, [arrays[i] for i in order])
+        return each_value(each, [arrays[i] for i in order])
 
     def arg(self, args, i, default=None, blank=None):
         """Argument i: default when it is left out (IF(c, x)), blank when it is there but empty (IF(c, , x)). The
@@ -1496,6 +1582,8 @@ TAKES = {
     "IFERROR": "v",
     "CONCATENATE": "v",
     "MATCH": "vrv",
+    "ROWS": "a",
+    "COLUMNS": "a",
     "VLOOKUP": "vrvv",
     "HLOOKUP": "vrvv",
     "XLOOKUP": "vaarvv",
@@ -1553,6 +1641,12 @@ def _operands(ev, args, name):
             continue
         while a[0] == "paren":
             a = a[1]
+        tree = ev.named_formula(a)
+        if tree is not None:  # a constant kept as a name counts as one written here (recorded: SUM of TRUE is 1); of
+            while tree is not None and tree[0] in ("name", "paren"):  # another formula it is not told what it read
+                tree = tree[1] if tree[0] == "paren" else ev.named_formula(tree)
+            out.append((v, True if tree is not None and tree[0] in ("num", "str", "bool") else None, 1))
+            continue
         cells = True if a[0] in ("ref", "name") else None if a[0] == "func" and a[1] in _PICKS_CELLS else False
         out.append((v, None if cells is None else not cells, 1))
     return out
@@ -1637,11 +1731,11 @@ def f_average(ev, args):
 def f_if(ev, args):
     """IF: its condition is one value (see Evaluator.operand), or an array gone through value by value. What it hands
     back it hands back as it is: a reference stays the cells it names, so SUM(IF(c, A1:A5)) adds them all up."""
-    cond = ev.operand(args[0])
+    cond = ev.operand(args[0], alone=True)
     if _many(cond):
         then = ev.ev(args[1]) if len(args) > 1 and args[1][0] != "missing" else (None if len(args) > 1 else True)
         other = ev.ev(args[2]) if len(args) > 2 and args[2][0] != "missing" else (None if len(args) > 2 else False)
-        return _each(lambda c, t, f: t if truth(c) else f, [cond, then, other])
+        return each_value(lambda c, t, f: t if truth(c) else f, [cond, then, other])
     i = 1 if truth(single(cond)) else 2
     if i >= len(args):
         return i == 1
@@ -1788,7 +1882,7 @@ def _runs(arr):
         held = [row[0] if row else None for row in arr.rows[:rows]]
         tail = arr.tail[0] if arr.tail else None
     else:
-        held, tail = list(arr.rows[0][:cols]) if arr.rows else [], None
+        held, tail = _first_row(arr), None
     runs = [(i, i, v) for i, v in enumerate(held, 1) if v is not None]
     if tail is not None and len(held) < max(rows, cols):
         runs.append((len(held) + 1, max(rows, cols), tail))
@@ -1933,6 +2027,11 @@ def _looked_up(runs, key, how):
     return how(runs, key)
 
 
+def _first_row(arr):
+    """The values of an array's first row, which is among its alike rows where it has no others."""
+    return list((arr.rows[0] if arr.rows else arr.tail or [])[: arr.extent[1]])
+
+
 def _column_of(arr, j):
     """Column j of an array, as an array of one column (a range read keeps its alike rows past the data)."""
     return Array([row[j : j + 1] for row in arr.rows], (arr.extent[0], 1), None, arr.tail and arr.tail[j : j + 1])
@@ -1950,7 +2049,7 @@ def _table_lookup(ev, args, across):
         raise _Err(XLError("#VALUE!"))
     if index > table.extent[0 if across else 1]:
         raise _Err(XLError("#REF!"))
-    first = Array(table.rows[:1], (1, table.extent[1])) if across else _column_of(table, 0)
+    first = Array([_first_row(table)], (1, table.extent[1])) if across else _column_of(table, 0)
     exact = approximate is None or not truth(approximate)
     found = _looked_up(_runs(first), key, (lambda runs, k: _exact(runs, k, True)) if exact else _ascending)
     if found is None:
@@ -1971,8 +2070,9 @@ def f_match(ev, args):
     approximate match over ascending values, 0 exact with wildcards, -1 over descending ones; any other positive or
     negative number counts as 1 or -1."""
     key = _key(ev.ev(args[0]), limit=True)
-    runs = _runs(ev.array(ev.ev(args[1])))
+    look = ev.keep(args[1])
     kind = num(ev.arg(args, 2, 1.0))
+    runs = _runs(look) if isinstance(look, Array) else None  # one value worked out is no list to look in (recorded)
     if runs is None:
         raise _Err(XLError("#N/A"))
     how = _ascending if kind > 0 else _descending if kind < 0 else (lambda runs, k: _exact(runs, k, True))
@@ -2068,7 +2168,7 @@ def f_lookup(ev, args):
             raise _Err(XLError("#N/A"))
         return give.cell(found - 1, 0) if give.extent[1] == 1 else give.cell(0, found - 1)
     across = cols > rows
-    first = Array(look.rows[:1], (1, cols)) if across else _column_of(look, 0)
+    first = Array([_first_row(look)], (1, cols)) if across else _column_of(look, 0)
     found = _looked_up(_runs(first), key, _ascending)
     if found is None:
         raise _Err(XLError("#N/A"))
@@ -2079,7 +2179,7 @@ def f_choose(ev, args):
     """CHOOSE(index, value, ...): the value the index (a whole number, cut toward 0) picks, the cells themselves
     where it is a reference; outside 1 to the number of values, #VALUE!. An index that is an array picks value by
     value, the values worked out whole: CHOOSE({1,2}, B1:B9, A1:A9) is the two columns side by side."""
-    index, values = ev.operand(args[0]), args[1:]
+    index, values = ev.operand(args[0], alone=True), args[1:]
 
     def pick(i, *given):
         k = num(i)
@@ -2088,7 +2188,7 @@ def f_choose(ev, args):
         return given[int(k) - 1]
 
     if _many(index):
-        return _each(pick, [index, *[ev.whole(a) if a[0] != "missing" else None for a in values]])
+        return each_value(pick, [index, *[ev.whole(a) if a[0] != "missing" else None for a in values]])
     chosen = pick(single(index), *values)
     return None if chosen[0] == "missing" else ev.keep(chosen)
 
@@ -2140,6 +2240,8 @@ def f_indirect(ev, args):
     if not name or m is None or m.end() != len(name) or m.lastgroup not in (*REFERENCE_KINDS, "name"):
         raise _Err(XLError("#REF!"))
     if m.lastgroup == "name":
+        if ev.named_formula(("name", name)) is not None:  # OFFSET(...) or a constant kept as a name: names no cells
+            raise _Err(XLError("#REF!"))
         try:
             return ev.keep(("name", name))
         except _Err:
@@ -2714,12 +2816,12 @@ def f_column(ev, args):
 
 
 def f_rows(ev, args):
-    v = ev.ev(args[0])
+    v = ev.taken(args[0])
     return float(v.extent[0]) if isinstance(v, Array) else 1.0
 
 
 def f_columns(ev, args):
-    v = ev.ev(args[0])
+    v = ev.taken(args[0])
     return float(v.extent[1]) if isinstance(v, Array) else 1.0
 
 

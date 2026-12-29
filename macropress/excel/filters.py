@@ -12,7 +12,6 @@ from ..values import (
     parse_number_text,
     to_str,
 )
-from .constants import MAX_ROW
 
 # ---------------------------------------------------------------------------
 # AutoFilter criteria
@@ -168,9 +167,7 @@ def apply_filter(sheet):
     af = sheet.autofilter
     app = sheet.book.app
     app.note("AF-MATCH-TEXT")
-    below = af.r2
-    while below < MAX_ROW and any(not sheet.is_empty(below + 1, c) for c in range(af.c1, af.c2 + 1)):
-        below += 1  # rows of data directly below the range are the filter's too: Excel takes them in
+    below = sheet.filter_end()  # rows of data below the range are the filter's too: Excel takes them in, for good
     if below != af.r2:
         app.note("AF-RANGE-EXTENDED", f"{sheet.name}: down to row {below}")
         af.r2 = below

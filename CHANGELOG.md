@@ -128,6 +128,13 @@ The first public release.
   Excel gave some 138,000 formulas. `=A1+1` and `=SUM(A1:A9)` entered in a General cell take A1's format, so that
   `Value` reads a `Date` or a `Currency`, where they stayed General; `=A1*2` and `=ABS(A1)` stay General, and two
   different formats no longer stop the run. A cell with a format for something else changes it, as it does for a value.
+- **`Range.Insert` and `Range.Delete`** ([roadmap](docs/roadmap.md), 6.1), recorded from Excel first (222 more tests in
+  the parity suite): rows, columns and cells, one area or several, with `Shift` or by Excel's own choice, and
+  `CopyOrigin`. References follow in the formulas of every sheet, in names and in ranges held in variables, and those to
+  cells that are gone are `#REF!`; so do merged areas, filters, tables, spills, and what is hidden, locked or formatted.
+  Under a filter a delete takes the rows shown. The saved copy follows in every part that names a cell: looks,
+  conditional formats, validation, links, notes, buttons and shapes, charts, pivot sources. What is not known to come
+  out as in Excel stops the run or the save ([docs/supported.md](docs/supported.md)).
 
 ### Fixed
 
@@ -152,6 +159,23 @@ Found by running those macros in both Excel and MacroPress and comparing every a
   are 2045 and 2050, as in Excel, and `CVErr` gives them. A function worked out for each value of an array that
   hands back an array each time (`=SEQUENCE(A1:A2)`) stopped the run; each shows its first value, as in Excel.
 
+- **Defined names that are formulas** (`OFFSET(...)`, `A1:INDEX(...)`, `SUM(...)`, a constant) read as `#REF!` in the
+  formulas that use them. They are worked out as Excel does, and again whenever what they read changes.
+- **Hidden columns**: those a macro hid or showed again were not saved in the copy. `Columns.Hidden = False` and
+  `Cells.EntireColumn.Hidden = False`, for the whole sheet, showed its rows and left the columns hidden.
+- **The used range** passed over columns a macro hid, or that the file has hidden: one whose width is not the sheet's
+  is in use from then on, even shown again. It passed over merged areas, and empty cells given `General` or locked; it
+  ran to column XFD on a sheet formatted whole, and `Cells.Clear` left it as large as it was there. The last cell
+  passes over every hidden row and column, not one alone, and in a merged area is the whole area.
+- **`Clear` on merged cells** left them merged. **A cell cut** left `General` behind in a formatted row or column.
+- **Lists in formulas that are not dynamic arrays**: `=SUM(List*2)` with a name for a list went through all of it, where
+  Excel takes its first value; so did what `IF`, `CHOOSE`, `IFERROR` and the like choose by inside `SUMPRODUCT` and
+  `INDEX`, and what `VLOOKUP` looks up there. `MATCH`, `XMATCH`, `LOOKUP` and `HLOOKUP` found nothing in a single row
+  worked out on the way (`MATCH(2,A1:C1*1,0)`), `MATCH` found a value in one that is no list, `ROWS` and `COLUMNS`
+  counted one, `N` and `T` took the first value alone, and `EDATE`, `WEEKNUM` and others of the Analysis ToolPak went
+  through a range in a dynamic array, where Excel gives `#VALUE!`. `INDIRECT` and `OFFSET` of an array stop the run.
+- **Two errors in one formula**: `=A1+#REF!` with an error in A1 gave `#REF!`, and `=A1+NoSuchName` `#NAME?`. Excel
+  reads the left side first and gives A1's error.
 - **`AutoFit`** did nothing. Excel shows hidden rows and columns again (not rows a filter hides), refuses a range that
   is neither rows nor columns (`Range("A1").AutoFit`, error 1004) and is refused on a protected sheet; so does
   MacroPress now. `Text` of a number in a column `AutoFit` may have narrowed gave the number, where Excel can show

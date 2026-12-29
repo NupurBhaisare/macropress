@@ -72,7 +72,7 @@ def _refuse_what_was_not_recorded(rng, r1, c1, r2, c2):
         raise VBANotImplemented("RemoveDuplicates on a range that starts above or left of the cells in use")
     if r2 == MAX_ROW and not any(c1 <= c <= c2 for c in sheet.rows.get(r1, {})):
         raise VBANotImplemented("RemoveDuplicates on whole columns with nothing in their first row")
-    styled = any(c1 <= c <= c2 for c in (*sheet.col_formats, *sheet.col_unlocked))
+    styled = any(c1 <= c <= c2 for c in sheet.styled_cols())
     if (r2 > used[2] or c2 > used[3]) and styled:
         raise VBANotImplemented("RemoveDuplicates on columns formatted whole, past the cells in use")
     return used

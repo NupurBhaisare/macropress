@@ -22,7 +22,7 @@ split into eight groups. Each can be built, checked against Excel and released b
 | 3 | [Finding and collecting](#3-finding-and-collecting) | `Scripting.Dictionary` (the rest is done) | nothing (a Windows recording for `Dictionary`) | medium |
 | 4 | [Numbers as text](#4-numbers-as-text) | nothing known (4.1 to 4.4 are done) | 1 | medium |
 | 5 | [Appearance](#5-appearance) | `Font`, `Interior`, `Borders`, `ColumnWidth`, `Merge` | 1, 4 | large |
-| 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Rows.Delete`, `Insert`, `Sheets.Add`, `Sheets.Copy` | 3 for filtered deletes, 5 for copies | very large |
+| 6 | [Rows, columns and sheets that come and go](#6-rows-columns-and-sheets-that-come-and-go) | `Sheets.Add`, `Sheets.Copy` (6.1, `Insert` and `Delete`, is done) | 3 for filtered deletes, 5 for copies | very large |
 | 7 | [Other workbooks and files](#7-other-workbooks-and-files) | `Workbooks.Open`, `SaveAs`, `Open … For Output`, Outlook | 4, 5, 6 | very large |
 | 8 | [Left for Excel, or refused on purpose](#8-left-for-excel-or-refused-on-purpose) | `RefreshAll`, `GoalSeek`, PDF, charts | nothing | small |
 
@@ -482,6 +482,17 @@ The largest piece. Both halves change the saved file's structure, which the writ
   notes, chart series, pivot sources, anything in an extension list. Start with the known ones and stop when a part
   not understood names the sheet, as the check for renamed sheets does today.
 - **Speed**: ten thousand rows deleted one at a time must not rewrite every formula each time.
+
+**Status**: done, recorded from Excel first (222 tests, with defined names that are formulas, what counts in the
+used range, and lists in formulas that are not dynamic arrays). What it settled: with
+`Shift` left out cells move the way there is something to move, and by the range's shape only where both ways have some;
+under a filter a delete of rows, or of cells that others close up from below, takes the whole of each row shown; a
+reference only part of whose breadth moves stays as it is; a name's reference without its `$` does not follow; all of a
+table's rows deleted leave it one, blank. The saved copy is made by the same changes on every part of the file that
+names a cell, and was compared with Excel's own copies after 172 inserts and deletes. A column whose width is not the
+sheet's, once hidden, counts in the used range where it was and where it is now. Left open: `Insert` of copied cells, a new
+column or a calculated column in a table, cells that move part of a table or, with alerts on, of a merged area, and
+rules that read the cell to their left where the change splits them.
 
 ### 6.2 Sheets
 

@@ -325,7 +325,8 @@ def test_many_rows_added_to_a_table_take_time_in_proportion(tmp_path):
         return time.perf_counter() - t
 
     seconds(20)
-    assert seconds(800) < 9 * max(seconds(200), 0.05)
+    # eight times the rows: about nine times as long, where looking at every formula for each row took 26 times
+    assert seconds(1600) < 16 * max(seconds(200), 0.05)
 
 
 @pytest.mark.parametrize(

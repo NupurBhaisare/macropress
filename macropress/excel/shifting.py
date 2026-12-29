@@ -39,6 +39,7 @@ class Shift:
         self.top, side = (MAX_ROW, MAX_COL) if down else (MAX_COL, MAX_ROW)
         self.size = self.hi - self.lo + 1
         self.whole = (self.first, self.last) == (1, side)
+        self.top_row = r1  # nothing above it goes or moves
 
     def turn(self, rect):
         """The rectangle as (line, other line, line, other line), or back from that."""
@@ -158,6 +159,10 @@ class Gone:
         start = bisect_left(self.rows, first)
         self.rows[start:at] = new
         return first, r - 1
+
+    @property
+    def top_row(self):
+        return self.rows[0] if self.rows else MAX_ROW
 
     def covers(self, rect):
         return True

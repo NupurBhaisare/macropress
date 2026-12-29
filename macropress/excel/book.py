@@ -3,6 +3,7 @@
 import math
 import re
 from bisect import bisect_left
+from itertools import chain
 
 from .. import formula as fx
 from ..errors import VBANotImplemented, VBARuntimeError
@@ -58,16 +59,22 @@ class FormulaInfo:
     changed since it was parsed; placed: whether it calls ROW or COLUMN; beyond: whether it reads cells that are not
     those its text names (SUMIF's sum range, a table's column); own_row: the tables it names, where of them it reads
     cells of its own row only; single: whether it takes the one cell of a range beside
-    it, once known."""
+    it, once known; foot: no cell it reads, on any sheet, is below that row, nor is its own."""
 
     __slots__ = ("sheet", "r", "c", "text", "dynamic", "ast", "precedents", "error", "volatile", "placed", "beyond",
-                 "own_row", "single")  # fmt: skip
+                 "own_row", "single", "foot")  # fmt: skip
 
     def __init__(self, sheet, r, c, text, dynamic):
         self.sheet, self.r, self.c, self.text, self.dynamic = sheet, r, c, text, dynamic
-        self.ast, self.precedents, self.error, self.volatile = None, None, None, False
+        self.ast, self.error, self.volatile = None, None, False
         self.placed, self.beyond, self.single = bool(_PLACED.search(text)), False, None
         self.own_row = None
+        self.reads(None)
+
+    def reads(self, rects):
+        """The rectangles it reads, as (sheet, r1, c1, r2, c2); None where they are not known."""
+        self.precedents = rects
+        self.foot = MAX_ROW if rects is None else max([self.r, *(p[3] for p in rects)])
 
 
 class Readers:
@@ -269,13 +276,14 @@ class Book(VBAObject):
             beyond = fx.unnamed_reads(
                 info.ast, fx.Evaluator(self, sheet, None, (r, c)).rect_of
             )  # None: known only as it is worked out
-            info.precedents = None if beyond is None else named + beyond
+            info.reads(None if beyond is None else named + beyond)
             of_tables = [node for node in nodes if self._of_table(node, sheet)]
             info.beyond = bool(beyond) or bool(of_tables)
             info.own_row = None if beyond else self._own_row(of_tables, sheet, r)
             info.volatile = bool(VOLATILE & fx.function_names(info.ast))
         except VBANotImplemented as err:  # not evaluated: it keeps its saved value until a cell it reads changes
-            info.error, info.precedents = str(err), self._named_precedents(sheet, text, (r, c))
+            info.error = str(err)
+            info.reads(self._named_precedents(sheet, text, (r, c)))
         if {"SUBTOTAL", "AGGREGATE"} & fx.function_names(info.ast) if info.ast else _TOTALS.search(text):
             self._totals.add(key)
         self.formula_index[key] = info
@@ -636,7 +644,10 @@ class Book(VBAObject):
         for name, text in [(n, followed(n.text, None, sheet, mover, find)) for n in self.all_names()]:
             name.text = text
         index, touched, changed = self.formula_index, [], []
+        top = mover.top_row
         for key, info in index.items():
+            if info.foot < top and (not info.beyond or info.own_row):
+                continue  # all it reads is above what moved: most formulas, where rows are added one at a time
             s, r, c = key
             at = mover.cell(r, c) if s is sheet else (r, c)
             reads, alters = info.precedents, False
@@ -680,7 +691,8 @@ class Book(VBAObject):
                 continue
             if text != info.text:
                 info.ast = info.single = None
-            info.r, info.c, info.text, info.precedents = r, c, text, reads
+            info.r, info.c, info.text = r, c, text
+            info.reads(reads)
             index[now] = info
             self._by_sheet.setdefault(s, set()).add(now)
             if total:
@@ -746,9 +758,12 @@ class Book(VBAObject):
                 self.names_changed(name.name)
         near = (change.edge, table.c1, change.edge, table.c2)
         found = self._readers[table.sheet].near(*near) if table.sheet in self._readers else set()
-        found = [
-            key for key in {*found, *self.dirty, *self.stale, *self._always} if self._reads(key, table.sheet, near)
-        ]
+        index = self.formula_index
+        found = {
+            key
+            for key in chain(found, self.dirty, self.stale, self._always)
+            if index[key].foot >= change.edge and self._reads(key, table.sheet, near)
+        }
         for key in sorted(found, key=lambda k: (self.sheets.index(k[0]), *k[1:])):
             info = self.formula_index[key]
             text = tables.stretched(info.text, key, table, change, self.find_sheet)
